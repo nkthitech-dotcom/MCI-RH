@@ -201,7 +201,7 @@ document.addEventListener("click", (e) => {
   ({
     info: dlgInfo, employes: viewEmployes, import: dlgImport, modeles: downloadModeles,
     journaux: dlgJournaux, utilisateurs: viewUtilisateurs,
-    "v-journal": viewJournal, "v-gl": () => viewGL(), "v-balance": viewBalance
+    "v-journal": viewJournal, "v-gl": () => viewGL(), "v-balance": viewBalance, "v-abs": viewAbsences
   })[act]?.();
 });
 
@@ -521,7 +521,7 @@ async function viewEmployes() {
       const e = empById(tr.dataset.id);
       if (b.dataset.a === "edit") dlgEmploye(e, viewEmployes);
       if (b.dataset.a === "acc") dlgAcces(e);
-      if (b.dataset.a === "gl") viewGL({ from: e.compte, to: e.compte, run: true });
+      if (b.dataset.a === "gl") viewGL({ cpt: e.compte, run: true });
     }));
   };
   $("#emp-q").oninput = render; $("#emp-inact").onchange = render;
@@ -596,7 +596,35 @@ function showCreds(id, pw) {
 }
 
 /* ---------- filtres d'édition communs ---------- */
-function empOptions(sel) { return S.employes.map((e) => `<option value="${esc(e.compte)}" ${e.compte === sel ? "selected" : ""}>${esc(e.compte)} — ${esc(e.nom)}</option>`).join(""); }
+/* Recherche par numéro de compte : un champ (n° ou nom), ou une plage du / au */
+function compteFilter(v = "") {
+  return `<label style="flex:2">N° de compte (ou nom)<input id="f-cpt" list="dl-cpt" placeholder="Tous les comptes — tapez un numéro…" value="${esc(v)}"></label>
+    <datalist id="dl-cpt">${S.employes.map((e) => `<option value="${esc(e.compte)}">${esc(e.nom)}</option>`).join("")}</datalist>`;
+}
+function compteRange() {
+  return `<details style="margin-top:8px"><summary>Plage de comptes (du… au…)</summary><div class="row" style="margin-top:6px">
+    <label>Comptes du<input id="f-from" list="dl-cpt" placeholder="premier"></label><label>Au<input id="f-to" list="dl-cpt" placeholder="dernier"></label></div></details>`;
+}
+function resolveEmps() {
+  const q = ($("#f-cpt")?.value || "").trim();
+  let list = S.employes;
+  if (q) {
+    const exact = S.employes.filter((e) => e.compte === q);
+    if (exact.length) return exact;
+    const ql = q.toLowerCase();
+    list = S.employes.filter((e) => String(e.compte).startsWith(q) || e.nom.toLowerCase().includes(ql));
+    if (!list.length) toast(`Aucun compte ne correspond à « ${q} »`, "err");
+    return list;
+  }
+  const a = ($("#f-from")?.value || "").trim(), b = ($("#f-to")?.value || "").trim();
+  if (a || b) return empRange(a, b);
+  return list;
+}
+function cptLabel(emps) {
+  if (!emps.length) return "";
+  if (emps.length === 1) return `Compte ${esc(emps[0].compte)} — ${esc(emps[0].nom)}`;
+  return `Comptes du ${esc(emps[0].compte)} au ${esc(emps[emps.length - 1].compte)}`;
+}
 function journalChecks() { return `<div class="chk-list" id="f-jx">${S.journaux.map((j) => `<label class="inline"><input type="checkbox" value="${j.id}" checked> ${esc(j.nom)}</label>`).join("")}</div>`; }
 function selectedJournaux() { const all = $$("#f-jx input"); const on = all.filter((c) => c.checked).map((c) => c.value); return on.length === all.length ? null : on; }
 function empRange(from, to) {
@@ -611,20 +639,22 @@ function viewGL(opt = {}) {
   const y = S.exercice;
   $("#main").innerHTML = `<div class="view-head"><h2>Grand livre des employés</h2></div>
     <div class="card"><div class="row">
-      <label style="flex:2">Comptes du<select id="f-from">${empOptions(opt.from || S.employes[0]?.compte)}</select></label>
-      <label style="flex:2">Au<select id="f-to">${empOptions(opt.to || S.employes[S.employes.length - 1]?.compte)}</select></label>
+      ${compteFilter(opt.cpt || "")}
       <label>Du<input type="date" id="f-d1" value="${opt.d1 || iso(y, 1, 1)}"></label>
       <label>Au<input type="date" id="f-d2" value="${opt.d2 || iso(y, 12, 31)}"></label>
       <label class="inline"><input type="checkbox" id="f-break"> Saut de page</label>
       <label class="inline"><input type="checkbox" id="f-mvt" checked> Seulement les comptes mouvementés</label>
       <button class="btn primary" id="f-go">Aperçu</button></div>
+      ${compteRange()}
       <details style="margin-top:8px"><summary>Journaux</summary>${journalChecks()}</details></div>
     <div id="out" style="margin-top:12px"></div>`;
   $("#f-go").onclick = runGL;
+  $("#f-cpt").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); runGL(); } });
+  $("#f-cpt").focus();
   if (opt.run) runGL();
 }
 async function runGL() {
-  const emps = empRange($("#f-from").value, $("#f-to").value);
+  const emps = resolveEmps(); if (!emps.length) return;
   const d1 = $("#f-d1").value, d2 = $("#f-d2").value, jx = selectedJournaux(), onlyMvt = $("#f-mvt").checked, brk = $("#f-break").checked;
   if (!d1 || !d2 || d1 > d2) return toast("Période invalide", "err");
   $("#out").innerHTML = `<div class="empty">Calcul…</div>`;
@@ -656,7 +686,7 @@ async function runGL() {
       <table><thead><tr><th>Date</th><th>Journal</th><th>N° Pièce</th><th>Libellé</th><th>Débit</th><th>Crédit</th><th>Solde</th></tr></thead><tbody>${trs}
       <tr class="tot"><td colspan="4">Compte ${esc(e.compte)} — ${esc(e.nom)} &nbsp; Solde ${sol >= 0 ? "Débiteur" : "Créditeur"}</td><td class="num">${fmt0(D)}</td><td class="num">${fmt0(C)}</td><td class="num">${fmt0(Math.abs(sol))}</td></tr></tbody></table></div>`);
   });
-  const title = "Grand livre", sub = `Comptes du ${esc(emps[0]?.compte || "")} au ${esc(emps[emps.length - 1]?.compte || "")} — du ${dfr(d1)} au ${dfr(d2)}`;
+  const title = "Grand livre", sub = `${cptLabel(emps)} — du ${dfr(d1)} au ${dfr(d2)}`;
   const body = blocks.join("") + (blocks.length > 1 ? `<table style="margin-top:10px"><tr class="tot"><td>Total général</td><td class="num">${fmt0(gD)}</td><td class="num">${fmt0(gC)}</td><td class="num">${fmt0(gD - gC)}</td></tr></table>` : "");
   reportOut(title, sub, blocks.length ? body : `<div class="empty">Aucun mouvement.</div>`, `${S.soc.code}_grand_livre_${d1}_${d2}.xlsx`, xl);
 }
@@ -669,19 +699,21 @@ function viewBalance() {
     <div class="card"><div class="row">
       <label>Du<input type="date" id="f-d1" value="${iso(y, 1, 1)}"></label>
       <label>Au<input type="date" id="f-d2" value="${iso(y, 12, 31)}"></label>
-      <label style="flex:2">Comptes du<select id="f-from">${empOptions(S.employes[0]?.compte)}</select></label>
-      <label style="flex:2">Au<select id="f-to">${empOptions(S.employes[S.employes.length - 1]?.compte)}</select></label>
+      ${compteFilter()}
       <label class="inline"><input type="checkbox" id="f-ant" checked> Inclure le report antérieur</label>
       <label class="inline"><input type="checkbox" id="f-zero" checked> Masquer les comptes à zéro</label>
       <button class="btn primary" id="f-go">Aperçu</button></div>
+      ${compteRange()}
       <details style="margin-top:8px"><summary>Journaux</summary>${journalChecks()}</details></div>
     <div id="out" style="margin-top:12px"></div>`;
   $("#f-go").onclick = runBalance;
+  $("#f-cpt").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); runBalance(); } });
 }
 async function runBalance() {
   const d1 = $("#f-d1").value, d2 = $("#f-d2").value; if (!d1 || !d2 || d1 > d2) return toast("Période invalide", "err");
   const inc = $("#f-ant").checked, hideZero = $("#f-zero").checked;
-  const set = new Set(empRange($("#f-from").value, $("#f-to").value).map((e) => e.id));
+  const emps = resolveEmps(); if (!emps.length) return;
+  const set = new Set(emps.map((e) => e.id));
   const { data, error } = await sb.rpc("rh_balance", { soc: S.soc.id, d1, d2, journaux: selectedJournaux() });
   if (error) return fail(error);
   let T = [0, 0, 0, 0, 0];
@@ -696,7 +728,7 @@ async function runBalance() {
     <tr class="tot"><td colspan="2">Total (${lines.length} comptes)</td>${inc ? `<td class="num">${fmt0(T[0])}</td>` : ""}<td class="num">${fmt0(T[1])}</td><td class="num">${fmt0(T[2])}</td><td class="num">${fmt0(T[3])}</td><td class="num">${fmt0(T[4])}</td></tr></tbody></table>`;
   const xl = [["Compte", "Intitulé du compte", ...(inc ? ["Report antérieur"] : []), "Mvt Débit", "Mvt Crédit", "Solde Débit", "Solde Crédit"],
     ...lines.map((l) => [l.compte, l.nom, ...(inc ? [l.ant] : []), l.md, l.mc, l.sd, l.sc]), ["", "TOTAL", ...(inc ? [T[0]] : []), T[1], T[2], T[3], T[4]]];
-  reportOut("Balance", `du ${dfr(d1)} au ${dfr(d2)}`, lines.length ? body : `<div class="empty">Aucun compte.</div>`, `${S.soc.code}_balance_${d1}_${d2}.xlsx`, xl);
+  reportOut("Balance", `${emps.length < S.employes.length ? cptLabel(emps) + " — " : ""}du ${dfr(d1)} au ${dfr(d2)}`, lines.length ? body : `<div class="empty">Aucun compte.</div>`, `${S.soc.code}_balance_${d1}_${d2}.xlsx`, xl);
 }
 
 /* ---------- JOURNAL (édition) ---------- */
@@ -707,17 +739,23 @@ function viewJournal() {
     <div class="card"><div class="row">
       <label>Du<input type="date" id="f-d1" value="${iso(y, m, 1)}"></label>
       <label>Au<input type="date" id="f-d2" value="${iso(y, m, lastDay(y, m))}"></label>
+      ${compteFilter()}
       <button class="btn primary" id="f-go">Aperçu</button></div>
+      ${compteRange()}
       <div style="margin-top:8px">${journalChecks()}</div></div>
     <div id="out" style="margin-top:12px"></div>`;
   $("#f-go").onclick = runJournal;
+  $("#f-cpt").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); runJournal(); } });
 }
 async function runJournal() {
   const d1 = $("#f-d1").value, d2 = $("#f-d2").value; if (!d1 || !d2 || d1 > d2) return toast("Période invalide", "err");
   const jx = selectedJournaux();
+  const emps = resolveEmps(); if (!emps.length) return;
+  const filtre = emps.length < S.employes.length ? new Set(emps.map((e) => e.id)) : null;
   let rows;
   try { rows = await fetchAll(() => { let q = sb.from("rh_ecritures").select("*").eq("societe_id", S.soc.id).gte("date", d1).lte("date", d2); if (jx) q = q.in("journal_id", jx); return q.order("date").order("created_at"); }); }
   catch (e) { return fail(e); }
+  if (filtre) rows = rows.filter((r) => filtre.has(r.employe_id));
   const xl = [["Journal", "Date", "Compte", "Intitulé", "Pièce", "Libellé", "Jours", "Débit", "Crédit"]];
   let gD = 0, gC = 0;
   const html = S.journaux.filter((j) => !jx || jx.includes(j.id)).map((j) => {
@@ -731,7 +769,68 @@ async function runJournal() {
       <tbody>${trs}<tr class="tot"><td colspan="5">Total ${esc(j.nom)}</td><td class="num">${fmt0(d)}</td><td class="num">${fmt0(c)}</td></tr></tbody></table></div>`;
   }).join("");
   const body = html ? html + `<table style="margin-top:10px"><tr class="tot"><td>Total général</td><td class="num">${fmt0(gD)}</td><td class="num">${fmt0(gC)}</td></tr></table>` : `<div class="empty">Aucune écriture.</div>`;
-  reportOut("Journal", `du ${dfr(d1)} au ${dfr(d2)}`, body, `${S.soc.code}_journal_${d1}_${d2}.xlsx`, xl);
+  reportOut("Journal", `${filtre ? cptLabel(emps) + " — " : ""}du ${dfr(d1)} au ${dfr(d2)}`, body, `${S.soc.code}_journal_${d1}_${d2}.xlsx`, xl);
+}
+
+/* ---------- FICHE DES ABSENCES ---------- */
+function viewAbsences() {
+  setView("absences", viewAbsences);
+  const y = S.exercice;
+  const abs = S.journaux.find((j) => j.code === "ABS");
+  $("#main").innerHTML = `<div class="view-head"><h2>Fiche des absences</h2><span class="sub">Nombre d'absences, jours et montant total par employé</span></div>
+    <div class="card"><div class="row">
+      <label>Du<input type="date" id="f-d1" value="${iso(y, 1, 1)}"></label>
+      <label>Au<input type="date" id="f-d2" value="${iso(y, 12, 31)}"></label>
+      ${compteFilter()}
+      <label class="inline"><input type="checkbox" id="f-det"> Détail de chaque absence</label>
+      <label class="inline"><input type="checkbox" id="f-all"> Afficher aussi les employés sans absence</label>
+      <button class="btn primary" id="f-go">Aperçu</button></div>
+      ${compteRange()}
+      <details style="margin-top:8px"><summary>Journaux pris en compte</summary>
+        <div class="chk-list" id="f-jx">${S.journaux.map((j) => `<label class="inline"><input type="checkbox" value="${j.id}" ${j.code === "ABS" ? "checked" : ""}> ${esc(j.nom)}</label>`).join("")}</div>
+        <label class="inline" style="margin-top:6px"><input type="checkbox" id="f-piece" checked> Compter aussi les écritures dont la pièce commence par « ABS » dans les autres journaux</label>
+      </details>
+      ${abs ? "" : `<p class="hint">Aucun journal « ABS » : cochez le journal où vous saisissez les absences.</p>`}</div>
+    <div id="out" style="margin-top:12px"></div>`;
+  $("#f-go").onclick = runAbsences;
+  $("#f-cpt").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); runAbsences(); } });
+}
+async function runAbsences() {
+  const d1 = $("#f-d1").value, d2 = $("#f-d2").value; if (!d1 || !d2 || d1 > d2) return toast("Période invalide", "err");
+  const emps = resolveEmps(); if (!emps.length) return;
+  const jx = $$("#f-jx input:checked").map((c) => c.value), byPiece = $("#f-piece").checked, det = $("#f-det").checked, all = $("#f-all").checked;
+  if (!jx.length && !byPiece) return toast("Cochez au moins un journal", "err");
+  let rows;
+  try { rows = await fetchAll(() => sb.from("rh_ecritures").select("*").eq("societe_id", S.soc.id).gte("date", d1).lte("date", d2).order("date").order("created_at")); }
+  catch (e) { return fail(e); }
+  const ids = new Set(emps.map((e) => e.id));
+  rows = rows.filter((r) => ids.has(r.employe_id) && (jx.includes(r.journal_id) || (byPiece && /^ABS/i.test(r.piece || ""))));
+  const by = {}; rows.forEach((r) => (by[r.employe_id] ||= []).push(r));
+  let TN = 0, TJ = 0, TM = 0;
+  const xl = [["Compte", "Nom", "Nombre d'absences", "Nombre de jours", "Montant total"]];
+  const xlDet = [["Compte", "Nom", "Date", "Journal", "Pièce", "Libellé", "Jours", "Montant"]];
+  const lines = emps.filter((e) => all || by[e.id]).map((e) => {
+    const l = by[e.id] || [];
+    const n = l.length, j = l.reduce((s, r) => s + (r.jours != null ? +r.jours : 0), 0), m = l.reduce((s, r) => s + +r.debit + +r.credit, 0);
+    TN += n; TJ += j; TM += m; xl.push([e.compte, e.nom, n, j, r2(m)]);
+    l.forEach((r) => xlDet.push([e.compte, e.nom, r.date, jById(r.journal_id)?.code, r.piece, r.libelle, r.jours, +r.debit + +r.credit]));
+    return { e, l, n, j, m };
+  });
+  let body;
+  if (!lines.length) body = `<div class="empty">Aucune absence sur la période.</div>`;
+  else if (!det) {
+    body = `<table><thead><tr><th>Compte</th><th>Nom</th><th>Poste</th><th>Nombre d'absences</th><th>Nombre de jours</th><th>Montant total</th></tr></thead><tbody>
+      ${lines.map((x) => `<tr><td>${esc(x.e.compte)}</td><td>${esc(x.e.nom)}</td><td>${esc(x.e.poste)}</td><td class="num">${x.n}</td><td class="num">${x.j ? String(x.j).replace(".", ",") : ""}</td><td class="num">${fmt(x.m)}</td></tr>`).join("")}
+      <tr class="tot"><td colspan="3">Total (${lines.length} employé(s))</td><td class="num">${TN}</td><td class="num">${String(TJ).replace(".", ",")}</td><td class="num">${fmt0(TM)}</td></tr></tbody></table>`;
+  } else {
+    body = lines.map((x) => `<div class="acc-block"><div class="acc-title">Compte ${esc(x.e.compte)} &nbsp; ${esc(x.e.nom)}</div>
+      <table><thead><tr><th>Date</th><th>Journal</th><th>Pièce</th><th>Libellé</th><th>Jours</th><th>Montant</th></tr></thead><tbody>
+      ${x.l.map((r) => `<tr><td>${dfr(r.date)}</td><td>${esc(jById(r.journal_id)?.code)}</td><td>${esc(r.piece)}</td><td>${esc(r.libelle)}</td><td class="num">${r.jours ?? ""}</td><td class="num">${fmt(+r.debit + +r.credit)}</td></tr>`).join("") || `<tr><td colspan="6">Aucune absence</td></tr>`}
+      <tr class="tot"><td colspan="4">${x.n} absence(s)</td><td class="num">${x.j ? String(x.j).replace(".", ",") : ""}</td><td class="num">${fmt0(x.m)}</td></tr></tbody></table></div>`).join("")
+      + `<table style="margin-top:10px"><tr class="tot"><td>Total général : ${TN} absence(s) — ${String(TJ).replace(".", ",")} jour(s)</td><td class="num">${fmt0(TM)}</td></tr></table>`;
+  }
+  reportOut("Fiche des absences", `${emps.length < S.employes.length ? cptLabel(emps) + " — " : ""}du ${dfr(d1)} au ${dfr(d2)}`, body,
+    `${S.soc.code}_absences_${d1}_${d2}.xlsx`, det ? xlDet : xl);
 }
 
 /* ---------- sortie rapport + impression ---------- */
