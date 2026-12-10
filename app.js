@@ -143,7 +143,8 @@ function show(id) { ["login", "app", "emp"].forEach((s) => $("#" + s).classList.
    ================================================================= */
 async function bootManager() {
   show("app");
-  $("#tb-user").textContent = (S.membre.nom || S.user.email) + " · " + roleName(S.membre.role);
+  const qui = S.membre.nom && S.membre.nom !== roleName(S.membre.role) ? S.membre.nom : S.user.email;
+  $("#tb-user").textContent = qui + " · " + roleName(S.membre.role);
   $$(".admin-only").forEach((b) => b.classList.toggle("hidden", !isAdmin()));
   document.body.classList.toggle("ro", !isManager());
   const ex = $("#exercice"); const y0 = new Date().getFullYear();

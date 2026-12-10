@@ -50,7 +50,7 @@ label.inline{flex-direction:row;align-items:center;gap:6px;color:var(--ink)}
 .tb-btn{background:transparent;border:0;color:#fff;padding:6px 10px;border-radius:5px;cursor:pointer}
 .tb-btn:hover{background:rgba(255,255,255,.14)}
 .tb-ex{flex-direction:row;align-items:center;color:#fff;gap:6px;margin:0 6px}
-.tb-ex select{padding:3px 6px}
+.tb-ex select{padding:3px 6px;color:var(--ink);background:#fff}
 .tb-spacer{flex:1}
 .tb-user{font-size:13px;opacity:.9;margin-right:6px}
 .tb-menu{position:relative}
