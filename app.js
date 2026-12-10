@@ -164,10 +164,15 @@ async function openSociete(id) {
   localStorage.setItem("rh_soc", id);
   $("#st-soc").textContent = S.soc.code + " — " + S.soc.nom;
   document.title = S.soc.code + " · Gestion des employés";
+  await syncSalaires();
   await Promise.all([loadJournaux(), loadEmployes()]);
   S.journal = S.journaux.find((j) => j.code === "SAL") || S.journaux[0] || null;
   renderJList();
   viewSaisie();
+}
+async function syncSalaires() {
+  const { data, error } = await sb.rpc("rh_sync_salaires", { soc: S.soc.id });
+  if (error) console.warn(error); else if (data > 0) toast(`${data} salaire(s) du mois ajouté(s) automatiquement au journal Salaires`, "ok");
 }
 async function loadJournaux() {
   const { data, error } = await sb.from("rh_journaux").select("*").eq("societe_id", S.soc.id).order("ordre").order("code");
@@ -252,6 +257,10 @@ function dlgInfo() {
       ${f("nom", "Raison sociale", "full")}${f("activite", "Activité", "full")}${f("adresse", "Adresse", "full")}
       ${f("ville", "Ville")}${f("pays", "Pays")}${f("tel", "Téléphone")}${f("gsm", "GSM")}${f("email", "Email")}${f("site", "Site")}
       ${f("nif", "NIF")}${f("rc", "RC / Patente")}${f("devise", "Devise")}${f("code", "Code dossier")}
+      <div class="full card" style="background:#f7f9fc"><b>Salaire automatique</b>
+        <div class="row" style="margin-top:6px"><label class="inline"><input type="checkbox" id="i-auto" ${s.salaire_auto ? "checked" : ""}> Inscrire chaque mois le salaire de base des fiches employés dans le journal Salaires</label>
+        <label>À partir du mois<input type="month" id="i-debut" value="${(s.salaire_auto_debut || "").slice(0, 7)}"></label></div>
+        <p class="hint" style="margin:4px 0 0">Si vous importez une balance d'ouverture qui contient déjà le salaire d'un mois, choisissez le mois suivant.</p></div>
       ${img("logo", "Logo (en-tête des impressions)")}${img("cachet", "Cachet (à droite, en bas des documents imprimés)")}${img("pied_page", "Image de pied de page")}
     </div>`,
     onOpen: (bg) => {
@@ -267,9 +276,12 @@ function dlgInfo() {
       $$("[data-k]", bg).forEach((i) => upd[i.dataset.k] = i.value.trim() || null);
       upd.code = (upd.code || s.code).toUpperCase(); upd.nom = upd.nom || s.nom; upd.devise = upd.devise || "MRU";
       $$("[data-img]", bg).forEach((im) => { if (im.dataset.changed) upd[im.dataset.img] = im.getAttribute("src") || null; });
+      upd.salaire_auto = $("#i-auto", bg).checked;
+      if ($("#i-debut", bg).value) upd.salaire_auto_debut = $("#i-debut", bg).value + "-01";
       const { data, error } = await sb.from("rh_societes").update(upd).eq("id", s.id).select().single();
       if (error) throw error;
       Object.assign(s, data); $("#st-soc").textContent = s.code + " — " + s.nom; toast("Enregistré", "ok");
+      await syncSalaires(); refreshView();
     } }]
   });
 }
@@ -411,6 +423,7 @@ function resetEntry(keepDay = false) {
 }
 async function loadEntries() {
   const y = S.exercice, m = S.mois;
+  if (S.journal.code === "SAL") await syncSalaires();
   try {
     S.ecritures = await fetchAll(() => sb.from("rh_ecritures").select("*").eq("societe_id", S.soc.id).eq("journal_id", S.journal.id)
       .gte("date", iso(y, m, 1)).lte("date", iso(y, m, lastDay(y, m))).order("date").order("created_at"));
@@ -428,7 +441,7 @@ function renderEntries() {
   const rows = list.map((x) => {
     const e = empById(x.employe_id); td += +x.debit; tc += +x.credit;
     return `<tr class="click ${S.edit?.id === x.id ? "sel" : ""}" data-id="${x.id}"><td>${+x.date.slice(8)}</td><td>${esc(e?.compte)}</td><td>${esc(e?.nom)}</td>
-      <td>${esc(x.piece)}</td><td>${esc(x.libelle)}</td><td class="num">${x.jours ?? ""}</td><td class="num">${fmt(+x.debit)}</td><td class="num">${fmt(+x.credit)}</td></tr>`;
+      <td>${esc(x.piece)}${x.auto ? ' <span class="tag ok" title="Créé automatiquement depuis la fiche employé">auto</span>' : ""}</td><td>${esc(x.libelle)}</td><td class="num">${x.jours ?? ""}</td><td class="num">${fmt(+x.debit)}</td><td class="num">${fmt(+x.credit)}</td></tr>`;
   }).join("");
   $("#e-grid").innerHTML = list.length ? `<table class="grid"><thead><tr><th>Jour</th><th>Compte</th><th>Intitulé du compte</th><th>Pièce N°</th><th>Libellé</th><th class="num">Jours</th><th class="num">Débit</th><th class="num">Crédit</th></tr></thead>
     <tbody>${rows}</tbody><tfoot><tr><td colspan="6">${list.length} écriture(s) — Solde ${td >= tc ? "débiteur" : "créditeur"} : ${fmt0(Math.abs(td - tc))}</td><td class="num">${fmt0(td)}</td><td class="num">${fmt0(tc)}</td></tr></tfoot></table>`
@@ -456,6 +469,7 @@ async function saveEntry() {
   if (!debit && !credit && jours === null) return toast("Saisissez un débit, un crédit ou des jours.", "err");
   const row = { societe_id: S.soc.id, journal_id: S.journal.id, employe_id: e.id, date: iso(y, m, day),
     piece: $("#e-piece").value.trim().toUpperCase() || null, libelle: $("#e-lib").value.trim().toUpperCase() || null, jours, debit, credit };
+  if (S.edit) row.auto = false;
   const q = S.edit ? sb.from("rh_ecritures").update(row).eq("id", S.edit.id) : sb.from("rh_ecritures").insert(row);
   const { error } = await q; if (error) return fail(error);
   toast(S.edit ? "Écriture modifiée" : "Écriture enregistrée", "ok");
@@ -543,7 +557,8 @@ function dlgEmploye(e, after) {
       <label>Téléphone<input id="f-tel" value="${v("telephone")}"></label>
       <label>Pièce d'identité (NNI)<input id="f-nni" value="${v("piece_identite")}"></label>
       <label>Date d'embauche<input id="f-date" type="date" value="${v("date_embauche")}"></label>
-      <label>Salaire de base mensuel (${esc(S.soc.devise)})<input id="f-sal" type="number" step="0.01" value="${e ? +e.salaire_base : ""}"></label>
+      <label>Salaire de base mensuel (${esc(S.soc.devise)})<input id="f-sal" type="number" step="0.01" value="${e ? +e.salaire_base : ""}">
+        <span class="hint">${S.soc.salaire_auto ? "Enregistré automatiquement chaque mois dans le journal Salaires (le 1er), sans nouvelle saisie." : "Salaire automatique désactivé pour cette société (Information)."}</span></label>
       <label class="inline" style="align-self:end"><input type="checkbox" id="f-actif" ${!e || e.actif ? "checked" : ""}> Employé actif</label>
       <label class="full">Notes<textarea id="f-notes" rows="2">${v("notes")}</textarea></label></div>`,
     buttons: [
@@ -563,7 +578,8 @@ function dlgEmploye(e, after) {
         const q = e ? sb.from("rh_employes").update(row).eq("id", e.id) : sb.from("rh_employes").insert(row);
         const { error } = await q;
         if (error) { toast(error.code === "23505" ? "Ce numéro de compte existe déjà." : error.message, "err"); return false; }
-        await loadEmployes(); after && after(); toast("Fiche enregistrée", "ok");
+        await loadEmployes(); after && after();
+        toast(S.soc.salaire_auto && row.salaire_base > 0 && row.actif ? "Fiche enregistrée — salaire du mois inscrit au journal Salaires" : "Fiche enregistrée", "ok");
       } }]
   });
 }

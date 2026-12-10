@@ -7,7 +7,10 @@ salaires de base, jours travaillés, avances, absences, soldes.
 - **Plusieurs sociétés** (MCI, SONEB…) : bouton *Ouvrir*, chaque société a ses employés et ses journaux.
 - **Saisie** par journal et par mois (A Nouveaux, Salaires, Avances, Absences, Caisse, Banque, OD…).
   Saisir des *jours* calcule automatiquement salaire de base ÷ 30 × jours.
-- **Générer les salaires du mois** pour tous les employés actifs en un clic.
+- **Salaire automatique** : le salaire de base saisi dans la fiche employé est inscrit chaque mois (le 1er) dans le journal Salaires, sans nouvelle saisie ; s'il change, le mois en cours est mis à jour. Réglage (activation, mois de départ) dans *Information*.
+- **Générer les salaires du mois** reste disponible pour un journal ou un mois particulier.
+- **Fiche des absences** : nombre d'absences, jours et montant total par employé.
+- **Recherche par numéro de compte** dans Journal, Grand livre, Balance et Absences.
 - **Fiches employés** (compte/matricule, poste, salaire de base, téléphone, actif).
 - **Grand livre** par employé, **Balance**, **Journal** : aperçu, impression PDF (logo, cachet à droite, pied de page), export Excel.
 - **Import Excel** : employés, écritures, balance d'ouverture (la balance exportée de Simple Compta convient). Modèles dans *Outils*.

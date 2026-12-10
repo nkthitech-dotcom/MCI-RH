@@ -3,3 +3,5 @@
 -- Fonctions : rh_is_admin(), rh_can_manage(uuid), rh_my_employe(), rh_my_societe(), rh_balance(uuid,date,date,uuid[])
 -- Les comptes créés avec user_metadata.app = 'rh' sont ignorés par les triggers des autres applications
 -- (mci_handle_new_user, handle_new_user).
+-- Migration rh_salaires_automatiques : rh_societes.salaire_auto / salaire_auto_debut, rh_ecritures.auto,
+-- table rh_salaires_generes, fonction rh_sync_salaires(soc, emp), trigger rh_emp_salaire sur rh_employes.
