@@ -1,0 +1,988 @@
+/* Gestion des employés — salaires, avances, grand livre, balance
+   Base : Supabase (tables rh_*) — Hébergement : GitHub Pages */
+"use strict";
+
+const CFG = window.RH_CONFIG;
+const sb = window.supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: true, autoRefreshToken: true } });
+
+const MOIS = ["Janvier","Février","Mars","Avril","Mai","Juin","Juillet","Août","Septembre","Octobre","Novembre","Décembre"];
+const PIECES = ["SALAIRE BASE","SALAIRE","AVANCE","SOLDE","ABSENCE","PRIME","RETENUE","REPORT"];
+
+const S = {
+  user: null, membre: null,
+  societes: [], soc: null,
+  exercice: new Date().getFullYear(),
+  journaux: [], employes: [],
+  journal: null, mois: new Date().getMonth() + 1,
+  ecritures: [], edit: null, search: ""
+};
+
+/* ---------- utilitaires ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const num = (v) => { if (v === null || v === undefined || v === "") return 0; if (typeof v === "number") return v; const n = parseFloat(String(v).replace(/\s| | /g, "").replace(",", ".")); return isNaN(n) ? 0 : n; };
+const r2 = (n) => Math.round(n * 100) / 100;
+const fmt = (n) => (n === 0 || n === null || n === undefined) ? "" : Number(n).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/ /g, " ");
+const fmt0 = (n) => Number(n || 0).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/ /g, " ");
+const pad = (n) => String(n).padStart(2, "0");
+const iso = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
+const dfr = (s) => s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : "";
+const lastDay = (y, m) => new Date(y, m, 0).getDate();
+const cmpCompte = (a, b) => String(a.compte).localeCompare(String(b.compte), "fr");
+const isManager = () => S.membre && (S.membre.role === "admin" || S.membre.role === "comptable");
+const isAdmin = () => S.membre && S.membre.role === "admin";
+const empById = (id) => S.employes.find((e) => e.id === id);
+const jById = (id) => S.journaux.find((j) => j.id === id);
+
+function toast(msg, type = "") {
+  const t = document.createElement("div");
+  t.className = "toast " + type; t.textContent = msg;
+  $("#toast").appendChild(t);
+  setTimeout(() => t.remove(), type === "err" ? 6000 : 3000);
+}
+function fail(e) { console.error(e); toast(e?.message || String(e), "err"); }
+
+async function fetchAll(build) {
+  const out = []; const size = 1000;
+  for (let from = 0; ; from += size) {
+    const { data, error } = await build().range(from, from + size - 1);
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < size) break;
+  }
+  return out;
+}
+
+async function callAdmin(body) {
+  const { data, error } = await sb.functions.invoke("rh-admin", { body });
+  if (error) {
+    let m = error.message;
+    try { const j = await error.context.json(); m = j.error || m; } catch (_) {}
+    throw new Error(m);
+  }
+  if (data?.error) throw new Error(data.error);
+  return data;
+}
+
+/* ---------- fenêtres ---------- */
+function modal({ title, body, buttons = [], wide = false, onOpen }) {
+  const bg = document.createElement("div");
+  bg.className = "modal-bg";
+  bg.innerHTML = `<div class="modal ${wide ? "wide" : ""}" role="dialog" aria-modal="true">
+    <div class="modal-h"><h3>${esc(title)}</h3><button class="x" aria-label="Fermer">×</button></div>
+    <div class="modal-b">${body}</div>
+    <div class="modal-f"></div></div>`;
+  const close = () => bg.remove();
+  $(".x", bg).onclick = close;
+  bg.addEventListener("mousedown", (e) => { if (e.target === bg) close(); });
+  const f = $(".modal-f", bg);
+  buttons.forEach((b) => {
+    const el = document.createElement("button");
+    el.className = "btn " + (b.cls || ""); el.textContent = b.label; el.type = "button";
+    el.onclick = async () => {
+      if (!b.onClick) return close();
+      el.disabled = true;
+      try { const r = await b.onClick(bg); if (r !== false) close(); }
+      catch (e) { fail(e); }
+      finally { el.disabled = false; }
+    };
+    f.appendChild(el);
+  });
+  $("#modal-root").appendChild(bg);
+  onOpen && onOpen(bg);
+  const first = $("input,select,textarea", $(".modal-b", bg)); first && first.focus();
+  return { el: bg, close };
+}
+function confirmBox(text, okLabel = "Confirmer") {
+  return new Promise((res) => {
+    modal({ title: "Confirmation", body: `<p style="margin:0">${text}</p>`,
+      buttons: [{ label: "Annuler", onClick: () => res(false) }, { label: okLabel, cls: "danger", onClick: () => res(true) }] });
+  });
+}
+
+/* ---------- connexion ---------- */
+$("#login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = $("#lg-msg"); msg.textContent = "";
+  let u = $("#lg-user").value.trim(); const p = $("#lg-pass").value;
+  if (!u.includes("@")) u = u.toLowerCase() + "@" + CFG.domaineEmployes;
+  const { error } = await sb.auth.signInWithPassword({ email: u, password: p });
+  if (error) { msg.textContent = error.message.includes("Invalid") ? "Identifiant ou mot de passe incorrect." : error.message; return; }
+  boot();
+});
+
+async function logout() { await sb.auth.signOut(); location.reload(); }
+
+async function boot() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return show("login");
+  S.user = session.user;
+  const { data: m, error } = await sb.from("rh_membres").select("*").eq("user_id", S.user.id).maybeSingle();
+  if (error) return fail(error);
+  if (!m) {
+    show("login");
+    $("#lg-msg").textContent = "Ce compte n'a pas d'accès à la gestion des employés.";
+    await sb.auth.signOut();
+    return;
+  }
+  S.membre = m;
+  if (m.role === "employe") return bootEmploye();
+  return bootManager();
+}
+function show(id) { ["login", "app", "emp"].forEach((s) => $("#" + s).classList.toggle("hidden", s !== id)); }
+
+/* =================================================================
+   ESPACE COMPTABLE
+   ================================================================= */
+async function bootManager() {
+  show("app");
+  $("#tb-user").textContent = (S.membre.nom || S.user.email) + (isAdmin() ? " · Admin" : " · Comptable");
+  $$(".admin-only").forEach((b) => b.classList.toggle("hidden", !isAdmin()));
+  const ex = $("#exercice"); const y0 = new Date().getFullYear();
+  ex.innerHTML = "";
+  for (let y = y0 + 1; y >= 2022; y--) ex.insertAdjacentHTML("beforeend", `<option ${y === S.exercice ? "selected" : ""}>${y}</option>`);
+  ex.onchange = () => { S.exercice = +ex.value; localStorage.setItem("rh_ex", S.exercice); $("#st-ex").textContent = S.exercice; refreshView(); };
+  const savedEx = +localStorage.getItem("rh_ex"); if (savedEx) { S.exercice = savedEx; ex.value = savedEx; }
+  $("#st-ex").textContent = S.exercice;
+  buildCalc(); clock();
+  const { data, error } = await sb.from("rh_societes").select("*").order("code");
+  if (error) return fail(error);
+  S.societes = data;
+  const last = localStorage.getItem("rh_soc");
+  const soc = S.societes.find((s) => s.id === last) || (S.societes.length === 1 ? S.societes[0] : null);
+  if (soc) await openSociete(soc.id); else dlgOuvrir();
+}
+
+function clock() {
+  const f = () => { const d = new Date(); $("#st-clock").textContent = d.toLocaleDateString("fr-FR") + " " + d.toLocaleTimeString("fr-FR"); };
+  f(); setInterval(f, 1000);
+}
+
+async function openSociete(id) {
+  S.soc = S.societes.find((s) => s.id === id);
+  localStorage.setItem("rh_soc", id);
+  $("#st-soc").textContent = S.soc.code + " — " + S.soc.nom;
+  document.title = S.soc.code + " · Gestion des employés";
+  await Promise.all([loadJournaux(), loadEmployes()]);
+  S.journal = S.journaux.find((j) => j.code === "SAL") || S.journaux[0] || null;
+  renderJList();
+  viewSaisie();
+}
+async function loadJournaux() {
+  const { data, error } = await sb.from("rh_journaux").select("*").eq("societe_id", S.soc.id).order("ordre").order("code");
+  if (error) throw error; S.journaux = data;
+}
+async function loadEmployes() {
+  S.employes = await fetchAll(() => sb.from("rh_employes").select("*").eq("societe_id", S.soc.id).order("compte"));
+  S.employes.sort(cmpCompte);
+}
+
+function renderJList() {
+  $("#jlist").innerHTML = S.journaux.map((j) =>
+    `<li><button data-j="${j.id}" class="${S.view === "saisie" && S.journal?.id === j.id ? "active" : ""}"><span class="jcode">${esc(j.code)}</span>${esc(j.nom)}</button></li>`).join("");
+  $$("#jlist button").forEach((b) => b.onclick = () => { S.journal = jById(b.dataset.j); viewSaisie(); });
+}
+
+let currentView = null;
+function refreshView() { currentView && currentView(); }
+function setView(name, fn) { S.view = name; currentView = fn; renderJList(); }
+
+/* actions de la barre */
+document.addEventListener("click", (e) => {
+  const m = e.target.closest("[data-menu]");
+  $$(".menu").forEach((x) => { if (!m || x.id !== "menu-" + m.dataset.menu) x.classList.remove("open"); });
+  if (m) { $("#menu-" + m.dataset.menu).classList.toggle("open"); return; }
+  const a = e.target.closest("[data-act]"); if (!a) return;
+  const act = a.dataset.act;
+  if (act === "logout") return logout();
+  if (act === "ouvrir") return dlgOuvrir();
+  if (!S.soc) return dlgOuvrir();
+  ({
+    info: dlgInfo, employes: viewEmployes, import: dlgImport, modeles: downloadModeles,
+    journaux: dlgJournaux, utilisateurs: viewUtilisateurs,
+    "v-journal": viewJournal, "v-gl": () => viewGL(), "v-balance": viewBalance
+  })[act]?.();
+});
+
+/* ---------- Ouvrir / nouvelle société ---------- */
+function dlgOuvrir() {
+  let sel = S.soc?.id || S.societes[0]?.id;
+  const list = () => S.societes.map((s) => `<button data-id="${s.id}" class="${s.id === sel ? "sel" : ""}">📁 <b>${esc(s.code)}</b> <span>${esc(s.nom)}</span></button>`).join("") || `<div class="empty">Aucune société</div>`;
+  const btns = [];
+  if (isAdmin()) btns.push({ label: "Nouvelle société", onClick: () => { dlgNouvelleSociete(); } });
+  btns.push({ label: "Ouvrir", cls: "primary", onClick: async () => { if (!sel) return false; await openSociete(sel); } });
+  modal({
+    title: "Ouvrir une société", body: `<div class="folders" id="folders">${list()}</div>`, buttons: btns,
+    onOpen: (bg) => {
+      const bind = () => $$("#folders button", bg).forEach((b) => {
+        b.onclick = () => { sel = b.dataset.id; $("#folders", bg).innerHTML = list(); bind(); };
+        b.ondblclick = async () => { bg.remove(); await openSociete(b.dataset.id); };
+      });
+      bind();
+    }
+  });
+}
+function dlgNouvelleSociete() {
+  modal({
+    title: "Nouvelle société",
+    body: `<div class="form2"><label>Code (dossier)<input id="ns-code" maxlength="12" placeholder="ex. MECMAN"></label>
+      <label>Raison sociale<input id="ns-nom"></label></div>
+      <p class="hint">Les journaux par défaut (A Nouveaux, Salaires, Avances, Absences, Caisse, Banque, OD) sont créés automatiquement.</p>`,
+    buttons: [{ label: "Annuler" }, { label: "Créer", cls: "primary", onClick: async (bg) => {
+      const code = $("#ns-code", bg).value.trim().toUpperCase(), nom = $("#ns-nom", bg).value.trim();
+      if (!code || !nom) { toast("Code et raison sociale requis", "err"); return false; }
+      const { data, error } = await sb.from("rh_societes").insert({ code, nom }).select().single();
+      if (error) throw error;
+      S.societes.push(data); S.societes.sort((a, b) => a.code.localeCompare(b.code));
+      await openSociete(data.id); toast("Société créée", "ok");
+    } }]
+  });
+}
+
+/* ---------- Information société ---------- */
+function dlgInfo() {
+  const s = S.soc;
+  const f = (k, l, cls = "") => `<label class="${cls}">${l}<input data-k="${k}" value="${esc(s[k] || "")}"></label>`;
+  const img = (k, l) => `<div class="full"><label>${l}</label><div class="img-pick"><img data-img="${k}" ${s[k] ? `src="${s[k]}"` : "hidden"} alt="">
+     <input type="file" accept="image/*" data-file="${k}"><button class="btn sm" type="button" data-clear="${k}">Retirer</button></div></div>`;
+  modal({
+    title: "Information de société", wide: true,
+    body: `<div class="form2">
+      ${f("nom", "Raison sociale", "full")}${f("activite", "Activité", "full")}${f("adresse", "Adresse", "full")}
+      ${f("ville", "Ville")}${f("pays", "Pays")}${f("tel", "Téléphone")}${f("gsm", "GSM")}${f("email", "Email")}${f("site", "Site")}
+      ${f("nif", "NIF")}${f("rc", "RC / Patente")}${f("devise", "Devise")}${f("code", "Code dossier")}
+      ${img("logo", "Logo (en-tête des impressions)")}${img("cachet", "Cachet (à droite, en bas des documents imprimés)")}${img("pied_page", "Image de pied de page")}
+    </div>`,
+    onOpen: (bg) => {
+      $$("[data-file]", bg).forEach((inp) => inp.onchange = async () => {
+        const k = inp.dataset.file; const file = inp.files[0]; if (!file) return;
+        const url = await resizeImage(file, k === "pied_page" ? 1600 : 700);
+        const im = $(`[data-img="${k}"]`, bg); im.src = url; im.hidden = false; im.dataset.changed = "1";
+      });
+      $$("[data-clear]", bg).forEach((b) => b.onclick = () => { const im = $(`[data-img="${b.dataset.clear}"]`, bg); im.removeAttribute("src"); im.hidden = true; im.dataset.changed = "1"; });
+    },
+    buttons: [{ label: "Fermer" }, { label: "Enregistrer", cls: "primary", onClick: async (bg) => {
+      const upd = {};
+      $$("[data-k]", bg).forEach((i) => upd[i.dataset.k] = i.value.trim() || null);
+      upd.code = (upd.code || s.code).toUpperCase(); upd.nom = upd.nom || s.nom; upd.devise = upd.devise || "MRU";
+      $$("[data-img]", bg).forEach((im) => { if (im.dataset.changed) upd[im.dataset.img] = im.getAttribute("src") || null; });
+      const { data, error } = await sb.from("rh_societes").update(upd).eq("id", s.id).select().single();
+      if (error) throw error;
+      Object.assign(s, data); $("#st-soc").textContent = s.code + " — " + s.nom; toast("Enregistré", "ok");
+    } }]
+  });
+}
+function resizeImage(file, maxW) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => { const im = new Image(); im.onload = () => {
+      const k = Math.min(1, maxW / im.width); const c = document.createElement("canvas");
+      c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+      c.getContext("2d").drawImage(im, 0, 0, c.width, c.height); res(c.toDataURL("image/png"));
+    }; im.onerror = rej; im.src = r.result; };
+    r.onerror = rej; r.readAsDataURL(file);
+  });
+}
+
+/* ---------- Journaux ---------- */
+function dlgJournaux() {
+  const rows = () => S.journaux.map((j) => `<tr data-id="${j.id}"><td><input value="${esc(j.code)}" data-f="code" style="width:70px"></td>
+    <td><input value="${esc(j.nom)}" data-f="nom" style="width:100%"></td><td><input type="number" value="${j.ordre}" data-f="ordre" style="width:60px"></td>
+    <td><button class="btn sm danger" data-del>Suppr.</button></td></tr>`).join("");
+  modal({
+    title: "Journaux", wide: true,
+    body: `<table class="grid"><thead><tr><th>Code</th><th>Libellé</th><th>Ordre</th><th></th></tr></thead><tbody id="jtb">${rows()}</tbody></table>
+      <div class="row"><label>Nouveau code<input id="nj-code" maxlength="8"></label><label style="flex:3">Libellé<input id="nj-nom"></label>
+      <button class="btn" id="nj-add" type="button">Ajouter</button></div>`,
+    onOpen: (bg) => {
+      $("#nj-add", bg).onclick = async () => {
+        const code = $("#nj-code", bg).value.trim().toUpperCase(), nom = $("#nj-nom", bg).value.trim();
+        if (!code || !nom) return toast("Code et libellé requis", "err");
+        const { error } = await sb.from("rh_journaux").insert({ societe_id: S.soc.id, code, nom, ordre: S.journaux.length + 1 });
+        if (error) return fail(error);
+        await loadJournaux(); $("#jtb", bg).innerHTML = rows(); bindDel(); renderJList(); $("#nj-code", bg).value = $("#nj-nom", bg).value = "";
+      };
+      const bindDel = () => $$("[data-del]", bg).forEach((b) => b.onclick = async () => {
+        const id = b.closest("tr").dataset.id;
+        const { error } = await sb.from("rh_journaux").delete().eq("id", id);
+        if (error) return toast(error.code === "23503" ? "Ce journal contient des écritures : suppression impossible." : error.message, "err");
+        await loadJournaux(); $("#jtb", bg).innerHTML = rows(); bindDel(); renderJList();
+      });
+      bindDel();
+    },
+    buttons: [{ label: "Fermer" }, { label: "Enregistrer", cls: "primary", onClick: async (bg) => {
+      for (const tr of $$("#jtb tr", bg)) {
+        const upd = { code: $('[data-f="code"]', tr).value.trim().toUpperCase(), nom: $('[data-f="nom"]', tr).value.trim(), ordre: +$('[data-f="ordre"]', tr).value || 0 };
+        const { error } = await sb.from("rh_journaux").update(upd).eq("id", tr.dataset.id); if (error) throw error;
+      }
+      await loadJournaux(); renderJList(); refreshView(); toast("Journaux enregistrés", "ok");
+    } }]
+  });
+}
+
+/* ---------- SAISIE ---------- */
+async function viewSaisie() {
+  if (!S.journal) { $("#main").innerHTML = `<div class="empty">Aucun journal. Créez-en un dans Outils › Gérer les journaux.</div>`; return; }
+  setView("saisie", viewSaisie);
+  S.edit = null;
+  const y = S.exercice;
+  $("#main").innerHTML = `
+    <div class="view-head"><h2>Journal : ${esc(S.journal.nom)}</h2><span class="tag">${esc(S.journal.code)}</span><span class="sub">${MOIS[S.mois - 1]} ${y}</span>
+      <span class="grow"></span>
+      <button class="btn" id="gen-sal">⚙ Générer les salaires du mois</button></div>
+    <div class="months" id="months">${MOIS.map((m, i) => `<button data-m="${i + 1}" class="${i + 1 === S.mois ? "active" : ""}">${m}</button>`).join("")}</div>
+    <div class="card">
+      <form id="entry" class="entry" autocomplete="off">
+        <label>Jour<input id="e-jour" type="number" min="1" max="31" required></label>
+        <label>Compte<input id="e-compte" list="dl-emp" required placeholder="N° ou nom"></label>
+        <label>Intitulé du compte<div class="intitule" id="e-int"></div></label>
+        <label>Pièce N°<input id="e-piece" list="dl-piece"></label>
+        <label>Libellé<input id="e-lib"></label>
+        <label>Jours<input id="e-jours" type="number" step="0.5" min="0"></label>
+        <label>Débit<input id="e-debit" type="number" step="0.01" min="0"></label>
+        <label>Crédit<input id="e-credit" type="number" step="0.01" min="0"></label>
+        <datalist id="dl-emp">${S.employes.filter((e) => e.actif).map((e) => `<option value="${esc(e.compte)}">${esc(e.nom)}</option>`).join("")}</datalist>
+        <datalist id="dl-piece">${PIECES.map((p) => `<option value="${p}">`).join("")}</datalist>
+      </form>
+      <div class="entry-foot">
+        <span>État : <span class="state" id="e-state">Ajout</span></span>
+        <span class="hint" id="e-hint"></span>
+        <span class="grow"></span>
+        <button class="btn danger hidden" id="e-del">Supprimer</button>
+        <button class="btn" id="e-new">Effacer</button>
+        <button class="btn primary" id="e-save">Enregistrer</button>
+      </div>
+    </div>
+    <div class="view-head" style="margin-top:12px"><input id="e-search" placeholder="Rechercher (nom, compte, libellé)…" style="flex:1;max-width:360px" value="${esc(S.search)}">
+      <span class="grow"></span><button class="btn sm" id="e-xls">Exporter Excel</button></div>
+    <div class="grid-wrap" id="e-grid"></div>`;
+
+  $$("#months button").forEach((b) => b.onclick = () => { S.mois = +b.dataset.m; viewSaisie(); });
+  $("#gen-sal").onclick = dlgGenererSalaires;
+  const F = (id) => $("#e-" + id);
+  const order = ["jour", "compte", "piece", "lib", "jours", "debit", "credit"];
+  order.forEach((k, i) => F(k).addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return; e.preventDefault();
+    if (k === "credit") return saveEntry();
+    F(order[i + 1]).focus(); F(order[i + 1]).select?.();
+  }));
+  F("compte").addEventListener("input", showIntitule);
+  F("compte").addEventListener("change", showIntitule);
+  F("jours").addEventListener("change", autoFromJours);
+  F("save").onclick = saveEntry;
+  F("new").onclick = () => resetEntry();
+  F("del").onclick = deleteEntry;
+  F("search").oninput = () => { S.search = F("search").value; renderEntries(); };
+  F("xls").onclick = () => exportXlsx(`${S.soc.code}_${S.journal.code}_${S.exercice}-${pad(S.mois)}.xlsx`, "Journal",
+    [["Jour", "Compte", "Intitulé", "Pièce", "Libellé", "Jours", "Débit", "Crédit"],
+      ...filteredEntries().map((x) => [+x.date.slice(8), empById(x.employe_id)?.compte, empById(x.employe_id)?.nom, x.piece, x.libelle, x.jours, +x.debit || null, +x.credit || null])]);
+  resetEntry();
+  await loadEntries();
+}
+function findEmp(v) {
+  v = String(v || "").trim(); if (!v) return null;
+  return S.employes.find((e) => e.compte === v) || S.employes.find((e) => e.nom.toLowerCase() === v.toLowerCase()) || null;
+}
+function showIntitule() {
+  const e = findEmp($("#e-compte").value);
+  $("#e-int").textContent = e ? e.nom + (e.poste ? " — " + e.poste : "") : "";
+  $("#e-hint").textContent = e && e.salaire_base > 0 ? `Salaire de base : ${fmt0(e.salaire_base)} (÷ 30 × jours)` : "";
+}
+function autoFromJours() {
+  const e = findEmp($("#e-compte").value); const j = num($("#e-jours").value);
+  if (!e || !j || !e.salaire_base) return;
+  if ($("#e-debit").value || $("#e-credit").value) return;
+  const v = r2(e.salaire_base / 30 * j);
+  if (S.journal.code === "ABS") $("#e-credit").value = v; else $("#e-debit").value = v;
+  if (!$("#e-lib").value) $("#e-lib").value = j + " JOURS";
+}
+function resetEntry(keepDay = false) {
+  const day = $("#e-jour").value;
+  S.edit = null;
+  $("#entry").reset();
+  if (keepDay) $("#e-jour").value = day;
+  else { const t = new Date(); $("#e-jour").value = (t.getFullYear() === S.exercice && t.getMonth() + 1 === S.mois) ? t.getDate() : 1; }
+  $("#e-int").textContent = ""; $("#e-hint").textContent = "";
+  $("#e-state").textContent = "Ajout"; $("#e-state").classList.remove("mod");
+  $("#e-del").classList.add("hidden");
+  $$("#e-grid tr.sel").forEach((t) => t.classList.remove("sel"));
+  $("#e-compte").focus();
+}
+async function loadEntries() {
+  const y = S.exercice, m = S.mois;
+  try {
+    S.ecritures = await fetchAll(() => sb.from("rh_ecritures").select("*").eq("societe_id", S.soc.id).eq("journal_id", S.journal.id)
+      .gte("date", iso(y, m, 1)).lte("date", iso(y, m, lastDay(y, m))).order("date").order("created_at"));
+  } catch (e) { return fail(e); }
+  renderEntries();
+}
+function filteredEntries() {
+  const q = S.search.trim().toLowerCase();
+  if (!q) return S.ecritures;
+  return S.ecritures.filter((x) => { const e = empById(x.employe_id); return [e?.compte, e?.nom, x.piece, x.libelle].join(" ").toLowerCase().includes(q); });
+}
+function renderEntries() {
+  const list = filteredEntries();
+  let td = 0, tc = 0;
+  const rows = list.map((x) => {
+    const e = empById(x.employe_id); td += +x.debit; tc += +x.credit;
+    return `<tr class="click ${S.edit?.id === x.id ? "sel" : ""}" data-id="${x.id}"><td>${+x.date.slice(8)}</td><td>${esc(e?.compte)}</td><td>${esc(e?.nom)}</td>
+      <td>${esc(x.piece)}</td><td>${esc(x.libelle)}</td><td class="num">${x.jours ?? ""}</td><td class="num">${fmt(+x.debit)}</td><td class="num">${fmt(+x.credit)}</td></tr>`;
+  }).join("");
+  $("#e-grid").innerHTML = list.length ? `<table class="grid"><thead><tr><th>Jour</th><th>Compte</th><th>Intitulé du compte</th><th>Pièce N°</th><th>Libellé</th><th class="num">Jours</th><th class="num">Débit</th><th class="num">Crédit</th></tr></thead>
+    <tbody>${rows}</tbody><tfoot><tr><td colspan="6">${list.length} écriture(s) — Solde ${td >= tc ? "débiteur" : "créditeur"} : ${fmt0(Math.abs(td - tc))}</td><td class="num">${fmt0(td)}</td><td class="num">${fmt0(tc)}</td></tr></tfoot></table>`
+    : `<div class="empty">Aucune écriture dans ce journal pour ${MOIS[S.mois - 1]} ${S.exercice}.</div>`;
+  $$("#e-grid tbody tr").forEach((tr) => tr.onclick = () => editEntry(tr.dataset.id));
+}
+function editEntry(id) {
+  const x = S.ecritures.find((r) => r.id === id); if (!x) return;
+  S.edit = x; const e = empById(x.employe_id);
+  $("#e-jour").value = +x.date.slice(8); $("#e-compte").value = e?.compte || ""; showIntitule();
+  $("#e-piece").value = x.piece || ""; $("#e-lib").value = x.libelle || ""; $("#e-jours").value = x.jours ?? "";
+  $("#e-debit").value = +x.debit || ""; $("#e-credit").value = +x.credit || "";
+  $("#e-state").textContent = "Modification"; $("#e-state").classList.add("mod");
+  $("#e-del").classList.remove("hidden");
+  $$("#e-grid tr").forEach((t) => t.classList.toggle("sel", t.dataset.id === id));
+}
+async function saveEntry() {
+  const y = S.exercice, m = S.mois;
+  const day = parseInt($("#e-jour").value, 10);
+  if (!(day >= 1 && day <= lastDay(y, m))) return toast(`Jour invalide (1 à ${lastDay(y, m)})`, "err");
+  const e = findEmp($("#e-compte").value);
+  if (!e) return toast("Compte inconnu : créez d'abord la fiche employé.", "err");
+  const debit = r2(num($("#e-debit").value)), credit = r2(num($("#e-credit").value));
+  const jours = $("#e-jours").value === "" ? null : num($("#e-jours").value);
+  if (!debit && !credit && jours === null) return toast("Saisissez un débit, un crédit ou des jours.", "err");
+  const row = { societe_id: S.soc.id, journal_id: S.journal.id, employe_id: e.id, date: iso(y, m, day),
+    piece: $("#e-piece").value.trim().toUpperCase() || null, libelle: $("#e-lib").value.trim().toUpperCase() || null, jours, debit, credit };
+  const q = S.edit ? sb.from("rh_ecritures").update(row).eq("id", S.edit.id) : sb.from("rh_ecritures").insert(row);
+  const { error } = await q; if (error) return fail(error);
+  toast(S.edit ? "Écriture modifiée" : "Écriture enregistrée", "ok");
+  resetEntry(true); await loadEntries();
+}
+async function deleteEntry() {
+  if (!S.edit) return;
+  if (!(await confirmBox("Supprimer cette écriture ?", "Supprimer"))) return;
+  const { error } = await sb.from("rh_ecritures").delete().eq("id", S.edit.id);
+  if (error) return fail(error);
+  toast("Écriture supprimée", "ok"); resetEntry(true); await loadEntries();
+}
+
+function dlgGenererSalaires() {
+  const y = S.exercice, m = S.mois;
+  const deja = new Set(S.ecritures.filter((x) => (x.piece || "") === "SALAIRE BASE").map((x) => x.employe_id));
+  const list = S.employes.filter((e) => e.actif && +e.salaire_base > 0);
+  modal({
+    title: `Générer les salaires — ${MOIS[m - 1]} ${y}`, wide: true,
+    body: `<p class="hint" style="margin:0">Une écriture « SALAIRE BASE » au débit est créée dans le journal <b>${esc(S.journal.nom)}</b> pour chaque employé coché. Les employés ayant déjà leur salaire de base ce mois-ci sont décochés.</p>
+      <div class="row"><label>Jour<input id="g-jour" type="number" value="1" min="1" max="${lastDay(y, m)}"></label>
+      <label style="flex:3">Libellé<input id="g-lib" value="MOIS ${MOIS[m - 1].toUpperCase()} ${y}"></label></div>
+      <div class="preview-tbl"><table class="grid"><thead><tr><th><input type="checkbox" id="g-all" checked></th><th>Compte</th><th>Nom</th><th class="num">Salaire de base</th></tr></thead><tbody>
+      ${list.map((e) => `<tr><td><input type="checkbox" data-id="${e.id}" ${deja.has(e.id) ? "" : "checked"}></td><td>${esc(e.compte)}</td><td>${esc(e.nom)}${deja.has(e.id) ? ' <span class="tag">déjà saisi</span>' : ""}</td><td class="num">${fmt0(e.salaire_base)}</td></tr>`).join("") || `<tr><td colspan="4" class="empty">Aucun employé actif avec un salaire de base.</td></tr>`}
+      </tbody></table></div>`,
+    onOpen: (bg) => { $("#g-all", bg).onchange = (ev) => $$("[data-id]", bg).forEach((c) => c.checked = ev.target.checked); },
+    buttons: [{ label: "Annuler" }, { label: "Générer", cls: "primary", onClick: async (bg) => {
+      const day = +$("#g-jour", bg).value || 1; const lib = $("#g-lib", bg).value.trim().toUpperCase();
+      const rows = $$("[data-id]:checked", bg).map((c) => { const e = empById(c.dataset.id);
+        return { societe_id: S.soc.id, journal_id: S.journal.id, employe_id: e.id, date: iso(y, m, day), piece: "SALAIRE BASE", libelle: lib, debit: +e.salaire_base, credit: 0 }; });
+      if (!rows.length) { toast("Aucun employé sélectionné", "err"); return false; }
+      const { error } = await sb.from("rh_ecritures").insert(rows); if (error) throw error;
+      toast(`${rows.length} salaire(s) généré(s)`, "ok"); await loadEntries();
+    } }]
+  });
+}
+
+/* ---------- EMPLOYÉS ---------- */
+async function viewEmployes() {
+  setView("employes", viewEmployes);
+  $("#main").innerHTML = `<div class="view-head"><h2>Fiches employés</h2><span class="sub" id="emp-count"></span><span class="grow"></span>
+      <label class="inline"><input type="checkbox" id="emp-inact"> Afficher les inactifs</label>
+      <input id="emp-q" placeholder="Rechercher…">
+      <button class="btn" id="emp-xls">Exporter Excel</button>
+      <button class="btn" id="emp-imp">Importer Excel</button>
+      <button class="btn primary" id="emp-add">+ Nouvel employé</button></div>
+    <div class="grid-wrap tall" id="emp-grid"><div class="empty">Chargement…</div></div>`;
+  const y = S.exercice;
+  const { data: bal, error } = await sb.rpc("rh_balance", { soc: S.soc.id, d1: iso(y, 1, 1), d2: iso(y, 12, 31), journaux: null });
+  if (error) return fail(error);
+  const sold = {}; bal.forEach((b) => sold[b.employe_id] = +b.anterieur + +b.mvt_debit - +b.mvt_credit);
+  const render = () => {
+    const q = $("#emp-q").value.toLowerCase(), inact = $("#emp-inact").checked;
+    const list = S.employes.filter((e) => (inact || e.actif) && (!q || (e.compte + " " + e.nom + " " + (e.poste || "")).toLowerCase().includes(q)));
+    $("#emp-count").textContent = `${list.length} employé(s)`;
+    $("#emp-grid").innerHTML = `<table class="grid"><thead><tr><th>Compte</th><th>Nom</th><th>Poste</th><th>Téléphone</th><th class="num">Salaire de base</th><th class="num">Solde au 31/12/${y}</th><th>Accès employé</th><th></th></tr></thead><tbody>
+      ${list.map((e) => { const s = sold[e.id] || 0; return `<tr data-id="${e.id}"><td>${esc(e.compte)}</td><td>${esc(e.nom)} ${e.actif ? "" : '<span class="tag off">inactif</span>'}</td><td>${esc(e.poste)}</td><td>${esc(e.telephone)}</td>
+        <td class="num">${fmt(+e.salaire_base)}</td><td class="num ${s < 0 ? "neg" : ""}">${fmt(s)}</td>
+        <td>${e.user_id ? `<span class="tag ok">${esc(e.identifiant)}</span>` : '<span class="tag">aucun</span>'}</td>
+        <td class="actions"><button class="btn sm" data-a="gl">Relevé</button><button class="btn sm" data-a="acc">Accès</button><button class="btn sm" data-a="edit">Modifier</button></td></tr>`; }).join("")}
+      </tbody></table>`;
+    $$("#emp-grid tbody tr").forEach((tr) => $$("button", tr).forEach((b) => b.onclick = () => {
+      const e = empById(tr.dataset.id);
+      if (b.dataset.a === "edit") dlgEmploye(e, viewEmployes);
+      if (b.dataset.a === "acc") dlgAcces(e);
+      if (b.dataset.a === "gl") viewGL({ from: e.compte, to: e.compte, run: true });
+    }));
+  };
+  $("#emp-q").oninput = render; $("#emp-inact").onchange = render;
+  $("#emp-add").onclick = () => dlgEmploye(null, viewEmployes);
+  $("#emp-imp").onclick = () => dlgImport("employes");
+  $("#emp-xls").onclick = () => exportXlsx(`${S.soc.code}_employes.xlsx`, "Employés",
+    [["Compte", "Nom", "Poste", "Téléphone", "Pièce d'identité", "Date d'embauche", "Salaire de base", "Actif", "Identifiant", `Solde 31/12/${y}`],
+      ...S.employes.map((e) => [e.compte, e.nom, e.poste, e.telephone, e.piece_identite, e.date_embauche, +e.salaire_base, e.actif ? "Oui" : "Non", e.identifiant, sold[e.id] || 0])]);
+  render();
+}
+function dlgEmploye(e, after) {
+  const v = (k) => esc(e?.[k] ?? "");
+  modal({
+    title: e ? "Modifier l'employé" : "Nouvel employé", wide: true,
+    body: `<div class="form2">
+      <label>Compte (matricule)<input id="f-compte" value="${v("compte")}" required></label>
+      <label>Nom complet<input id="f-nom" value="${v("nom")}" required></label>
+      <label>Poste / fonction<input id="f-poste" value="${v("poste")}"></label>
+      <label>Téléphone<input id="f-tel" value="${v("telephone")}"></label>
+      <label>Pièce d'identité (NNI)<input id="f-nni" value="${v("piece_identite")}"></label>
+      <label>Date d'embauche<input id="f-date" type="date" value="${v("date_embauche")}"></label>
+      <label>Salaire de base mensuel (${esc(S.soc.devise)})<input id="f-sal" type="number" step="0.01" value="${e ? +e.salaire_base : ""}"></label>
+      <label class="inline" style="align-self:end"><input type="checkbox" id="f-actif" ${!e || e.actif ? "checked" : ""}> Employé actif</label>
+      <label class="full">Notes<textarea id="f-notes" rows="2">${v("notes")}</textarea></label></div>`,
+    buttons: [
+      ...(e ? [{ label: "Supprimer", cls: "danger", onClick: async () => {
+        if (!(await confirmBox(`Supprimer définitivement ${esc(e.nom)} ?`, "Supprimer"))) return false;
+        if (e.user_id) await callAdmin({ action: "delete_access", user_id: e.user_id });
+        const { error } = await sb.from("rh_employes").delete().eq("id", e.id);
+        if (error) { toast(error.code === "23503" ? "Cet employé a des écritures : décochez « actif » au lieu de le supprimer." : error.message, "err"); return false; }
+        await loadEmployes(); after && after(); toast("Employé supprimé", "ok");
+      } }] : []),
+      { label: "Annuler" },
+      { label: "Enregistrer", cls: "primary", onClick: async (bg) => {
+        const row = { societe_id: S.soc.id, compte: $("#f-compte", bg).value.trim(), nom: $("#f-nom", bg).value.trim().toUpperCase(),
+          poste: $("#f-poste", bg).value.trim() || null, telephone: $("#f-tel", bg).value.trim() || null, piece_identite: $("#f-nni", bg).value.trim() || null,
+          date_embauche: $("#f-date", bg).value || null, salaire_base: r2(num($("#f-sal", bg).value)), actif: $("#f-actif", bg).checked, notes: $("#f-notes", bg).value.trim() || null };
+        if (!row.compte || !row.nom) { toast("Compte et nom obligatoires", "err"); return false; }
+        const q = e ? sb.from("rh_employes").update(row).eq("id", e.id) : sb.from("rh_employes").insert(row);
+        const { error } = await q;
+        if (error) { toast(error.code === "23505" ? "Ce numéro de compte existe déjà." : error.message, "err"); return false; }
+        await loadEmployes(); after && after(); toast("Fiche enregistrée", "ok");
+      } }]
+  });
+}
+function genPass() { const c = "abcdefghjkmnpqrstuvwxyz23456789"; let s = ""; const a = crypto.getRandomValues(new Uint32Array(8)); a.forEach((n) => s += c[n % c.length]); return s; }
+function dlgAcces(e) {
+  const has = !!e.user_id; const pw = genPass();
+  modal({
+    title: `Accès employé — ${e.nom}`,
+    body: has
+      ? `<p style="margin:0">Identifiant de connexion : <b>${esc(e.identifiant)}</b></p>
+         <label>Nouveau mot de passe<input id="a-pw" value="${pw}"></label>
+         <p class="hint">L'employé se connecte à cette même adresse avec son identifiant et voit uniquement son relevé.</p>`
+      : `<p style="margin:0">Créer un accès pour que <b>${esc(e.nom)}</b> consulte son relevé (salaires, avances, solde).</p>
+         <p style="margin:0">Identifiant : <b>${esc((S.soc.code + "-" + e.compte).toLowerCase())}</b></p>
+         <label>Mot de passe<input id="a-pw" value="${pw}"></label>`,
+    buttons: has
+      ? [{ label: "Retirer l'accès", cls: "danger", onClick: async () => { await callAdmin({ action: "delete_access", user_id: e.user_id }); await loadEmployes(); viewEmployes(); toast("Accès retiré", "ok"); } },
+         { label: "Fermer" },
+         { label: "Changer le mot de passe", cls: "primary", onClick: async (bg) => { const p = $("#a-pw", bg).value; await callAdmin({ action: "reset_password", user_id: e.user_id, password: p }); showCreds(e.identifiant, p); } }]
+      : [{ label: "Annuler" },
+         { label: "Créer l'accès", cls: "primary", onClick: async (bg) => { const p = $("#a-pw", bg).value; const r = await callAdmin({ action: "create_access", employe_id: e.id, password: p }); await loadEmployes(); viewEmployes(); showCreds(r.identifiant, p); } }]
+  });
+}
+function showCreds(id, pw) {
+  const url = location.origin + location.pathname;
+  const txt = `Accès à votre relevé ${S.soc.code}\nAdresse : ${url}\nIdentifiant : ${id}\nMot de passe : ${pw}`;
+  modal({ title: "Identifiants à remettre à l'employé",
+    body: `<pre style="background:#f3f5f9;padding:12px;border-radius:6px;white-space:pre-wrap;margin:0">${esc(txt)}</pre>`,
+    buttons: [{ label: "Copier", onClick: async () => { await navigator.clipboard.writeText(txt); toast("Copié", "ok"); return false; } }, { label: "OK", cls: "primary" }] });
+}
+
+/* ---------- filtres d'édition communs ---------- */
+function empOptions(sel) { return S.employes.map((e) => `<option value="${esc(e.compte)}" ${e.compte === sel ? "selected" : ""}>${esc(e.compte)} — ${esc(e.nom)}</option>`).join(""); }
+function journalChecks() { return `<div class="chk-list" id="f-jx">${S.journaux.map((j) => `<label class="inline"><input type="checkbox" value="${j.id}" checked> ${esc(j.nom)}</label>`).join("")}</div>`; }
+function selectedJournaux() { const all = $$("#f-jx input"); const on = all.filter((c) => c.checked).map((c) => c.value); return on.length === all.length ? null : on; }
+function empRange(from, to) {
+  const a = from || S.employes[0]?.compte, b = to || S.employes[S.employes.length - 1]?.compte;
+  const [lo, hi] = String(a).localeCompare(String(b), "fr") <= 0 ? [a, b] : [b, a];
+  return S.employes.filter((e) => String(e.compte).localeCompare(lo, "fr") >= 0 && String(e.compte).localeCompare(hi, "fr") <= 0);
+}
+
+/* ---------- GRAND LIVRE ---------- */
+function viewGL(opt = {}) {
+  setView("gl", () => viewGL(opt));
+  const y = S.exercice;
+  $("#main").innerHTML = `<div class="view-head"><h2>Grand livre des employés</h2></div>
+    <div class="card"><div class="row">
+      <label style="flex:2">Comptes du<select id="f-from">${empOptions(opt.from || S.employes[0]?.compte)}</select></label>
+      <label style="flex:2">Au<select id="f-to">${empOptions(opt.to || S.employes[S.employes.length - 1]?.compte)}</select></label>
+      <label>Du<input type="date" id="f-d1" value="${opt.d1 || iso(y, 1, 1)}"></label>
+      <label>Au<input type="date" id="f-d2" value="${opt.d2 || iso(y, 12, 31)}"></label>
+      <label class="inline"><input type="checkbox" id="f-break"> Saut de page</label>
+      <label class="inline"><input type="checkbox" id="f-mvt" checked> Seulement les comptes mouvementés</label>
+      <button class="btn primary" id="f-go">Aperçu</button></div>
+      <details style="margin-top:8px"><summary>Journaux</summary>${journalChecks()}</details></div>
+    <div id="out" style="margin-top:12px"></div>`;
+  $("#f-go").onclick = runGL;
+  if (opt.run) runGL();
+}
+async function runGL() {
+  const emps = empRange($("#f-from").value, $("#f-to").value);
+  const d1 = $("#f-d1").value, d2 = $("#f-d2").value, jx = selectedJournaux(), onlyMvt = $("#f-mvt").checked, brk = $("#f-break").checked;
+  if (!d1 || !d2 || d1 > d2) return toast("Période invalide", "err");
+  $("#out").innerHTML = `<div class="empty">Calcul…</div>`;
+  const ids = emps.map((e) => e.id);
+  let rows = [];
+  try {
+    for (let i = 0; i < ids.length; i += 150) {
+      const chunk = ids.slice(i, i + 150);
+      rows.push(...await fetchAll(() => { let q = sb.from("rh_ecritures").select("*").eq("societe_id", S.soc.id).in("employe_id", chunk).lte("date", d2); if (jx) q = q.in("journal_id", jx); return q.order("date").order("created_at"); }));
+    }
+  } catch (e) { return fail(e); }
+  const by = {}; rows.forEach((r) => (by[r.employe_id] ||= []).push(r));
+  const blocks = []; const xl = [["Compte", "Nom", "Date", "Journal", "N° Pièce", "Libellé", "Débit", "Crédit", "Solde"]];
+  let gD = 0, gC = 0;
+  emps.forEach((e, idx) => {
+    const list = by[e.id] || [];
+    const ant = list.filter((r) => r.date < d1).reduce((s, r) => s + +r.debit - +r.credit, 0);
+    const per = list.filter((r) => r.date >= d1);
+    if (onlyMvt && !per.length && !ant) return;
+    let sol = ant, tD = 0, tC = 0;
+    let trs = "";
+    if (ant) { trs += `<tr class="rep"><td>${dfr(d1)}</td><td></td><td></td><td>Report antérieur</td><td class="num">${ant > 0 ? fmt(ant) : ""}</td><td class="num">${ant < 0 ? fmt(-ant) : ""}</td><td class="num">${fmt0(ant)}</td></tr>`;
+      xl.push([e.compte, e.nom, d1, "", "", "Report antérieur", ant > 0 ? ant : null, ant < 0 ? -ant : null, ant]); }
+    per.forEach((r) => { sol += +r.debit - +r.credit; tD += +r.debit; tC += +r.credit;
+      trs += `<tr><td>${dfr(r.date)}</td><td>${esc(jById(r.journal_id)?.code)}</td><td>${esc(r.piece)}</td><td>${esc(r.libelle)}${r.jours != null ? ` <small>(${r.jours} j)</small>` : ""}</td><td class="num">${fmt(+r.debit)}</td><td class="num">${fmt(+r.credit)}</td><td class="num">${fmt0(sol)}</td></tr>`;
+      xl.push([e.compte, e.nom, r.date, jById(r.journal_id)?.code, r.piece, r.libelle, +r.debit || null, +r.credit || null, r2(sol)]); });
+    const D = tD + (ant > 0 ? ant : 0), C = tC + (ant < 0 ? -ant : 0); gD += D; gC += C;
+    blocks.push(`<div class="acc-block ${brk && blocks.length ? "break" : ""}"><div class="acc-title">Compte ${esc(e.compte)} &nbsp; ${esc(e.nom)}</div>
+      <table><thead><tr><th>Date</th><th>Journal</th><th>N° Pièce</th><th>Libellé</th><th>Débit</th><th>Crédit</th><th>Solde</th></tr></thead><tbody>${trs}
+      <tr class="tot"><td colspan="4">Compte ${esc(e.compte)} — ${esc(e.nom)} &nbsp; Solde ${sol >= 0 ? "Débiteur" : "Créditeur"}</td><td class="num">${fmt0(D)}</td><td class="num">${fmt0(C)}</td><td class="num">${fmt0(Math.abs(sol))}</td></tr></tbody></table></div>`);
+  });
+  const title = "Grand livre", sub = `Comptes du ${esc(emps[0]?.compte || "")} au ${esc(emps[emps.length - 1]?.compte || "")} — du ${dfr(d1)} au ${dfr(d2)}`;
+  const body = blocks.join("") + (blocks.length > 1 ? `<table style="margin-top:10px"><tr class="tot"><td>Total général</td><td class="num">${fmt0(gD)}</td><td class="num">${fmt0(gC)}</td><td class="num">${fmt0(gD - gC)}</td></tr></table>` : "");
+  reportOut(title, sub, blocks.length ? body : `<div class="empty">Aucun mouvement.</div>`, `${S.soc.code}_grand_livre_${d1}_${d2}.xlsx`, xl);
+}
+
+/* ---------- BALANCE ---------- */
+function viewBalance() {
+  setView("balance", viewBalance);
+  const y = S.exercice;
+  $("#main").innerHTML = `<div class="view-head"><h2>Balance des employés</h2></div>
+    <div class="card"><div class="row">
+      <label>Du<input type="date" id="f-d1" value="${iso(y, 1, 1)}"></label>
+      <label>Au<input type="date" id="f-d2" value="${iso(y, 12, 31)}"></label>
+      <label style="flex:2">Comptes du<select id="f-from">${empOptions(S.employes[0]?.compte)}</select></label>
+      <label style="flex:2">Au<select id="f-to">${empOptions(S.employes[S.employes.length - 1]?.compte)}</select></label>
+      <label class="inline"><input type="checkbox" id="f-ant" checked> Inclure le report antérieur</label>
+      <label class="inline"><input type="checkbox" id="f-zero" checked> Masquer les comptes à zéro</label>
+      <button class="btn primary" id="f-go">Aperçu</button></div>
+      <details style="margin-top:8px"><summary>Journaux</summary>${journalChecks()}</details></div>
+    <div id="out" style="margin-top:12px"></div>`;
+  $("#f-go").onclick = runBalance;
+}
+async function runBalance() {
+  const d1 = $("#f-d1").value, d2 = $("#f-d2").value; if (!d1 || !d2 || d1 > d2) return toast("Période invalide", "err");
+  const inc = $("#f-ant").checked, hideZero = $("#f-zero").checked;
+  const set = new Set(empRange($("#f-from").value, $("#f-to").value).map((e) => e.id));
+  const { data, error } = await sb.rpc("rh_balance", { soc: S.soc.id, d1, d2, journaux: selectedJournaux() });
+  if (error) return fail(error);
+  let T = [0, 0, 0, 0, 0];
+  const lines = data.filter((b) => set.has(b.employe_id)).sort(cmpCompte).map((b) => {
+    const ant = inc ? +b.anterieur : 0, md = +b.mvt_debit, mc = +b.mvt_credit, s = ant + md - mc;
+    return { ...b, ant, md, mc, sd: s > 0 ? s : 0, sc: s < 0 ? -s : 0 };
+  }).filter((l) => !hideZero || l.ant || l.md || l.mc);
+  lines.forEach((l) => { T[0] += l.ant; T[1] += l.md; T[2] += l.mc; T[3] += l.sd; T[4] += l.sc; });
+  const ant = inc ? `<th>Report antérieur</th>` : "";
+  const body = `<table><thead><tr><th>Compte</th><th>Intitulé du compte</th>${ant}<th>Mvt Débit</th><th>Mvt Crédit</th><th>Solde Débit</th><th>Solde Crédit</th></tr></thead><tbody>
+    ${lines.map((l) => `<tr><td>${esc(l.compte)}</td><td>${esc(l.nom)}</td>${inc ? `<td class="num">${fmt(l.ant)}</td>` : ""}<td class="num">${fmt(l.md)}</td><td class="num">${fmt(l.mc)}</td><td class="num">${fmt(l.sd)}</td><td class="num">${fmt(l.sc)}</td></tr>`).join("")}
+    <tr class="tot"><td colspan="2">Total (${lines.length} comptes)</td>${inc ? `<td class="num">${fmt0(T[0])}</td>` : ""}<td class="num">${fmt0(T[1])}</td><td class="num">${fmt0(T[2])}</td><td class="num">${fmt0(T[3])}</td><td class="num">${fmt0(T[4])}</td></tr></tbody></table>`;
+  const xl = [["Compte", "Intitulé du compte", ...(inc ? ["Report antérieur"] : []), "Mvt Débit", "Mvt Crédit", "Solde Débit", "Solde Crédit"],
+    ...lines.map((l) => [l.compte, l.nom, ...(inc ? [l.ant] : []), l.md, l.mc, l.sd, l.sc]), ["", "TOTAL", ...(inc ? [T[0]] : []), T[1], T[2], T[3], T[4]]];
+  reportOut("Balance", `du ${dfr(d1)} au ${dfr(d2)}`, lines.length ? body : `<div class="empty">Aucun compte.</div>`, `${S.soc.code}_balance_${d1}_${d2}.xlsx`, xl);
+}
+
+/* ---------- JOURNAL (édition) ---------- */
+function viewJournal() {
+  setView("journal", viewJournal);
+  const y = S.exercice, m = S.mois;
+  $("#main").innerHTML = `<div class="view-head"><h2>Édition du journal</h2></div>
+    <div class="card"><div class="row">
+      <label>Du<input type="date" id="f-d1" value="${iso(y, m, 1)}"></label>
+      <label>Au<input type="date" id="f-d2" value="${iso(y, m, lastDay(y, m))}"></label>
+      <button class="btn primary" id="f-go">Aperçu</button></div>
+      <div style="margin-top:8px">${journalChecks()}</div></div>
+    <div id="out" style="margin-top:12px"></div>`;
+  $("#f-go").onclick = runJournal;
+}
+async function runJournal() {
+  const d1 = $("#f-d1").value, d2 = $("#f-d2").value; if (!d1 || !d2 || d1 > d2) return toast("Période invalide", "err");
+  const jx = selectedJournaux();
+  let rows;
+  try { rows = await fetchAll(() => { let q = sb.from("rh_ecritures").select("*").eq("societe_id", S.soc.id).gte("date", d1).lte("date", d2); if (jx) q = q.in("journal_id", jx); return q.order("date").order("created_at"); }); }
+  catch (e) { return fail(e); }
+  const xl = [["Journal", "Date", "Compte", "Intitulé", "Pièce", "Libellé", "Jours", "Débit", "Crédit"]];
+  let gD = 0, gC = 0;
+  const html = S.journaux.filter((j) => !jx || jx.includes(j.id)).map((j) => {
+    const list = rows.filter((r) => r.journal_id === j.id); if (!list.length) return "";
+    let d = 0, c = 0;
+    const trs = list.map((r) => { const e = empById(r.employe_id); d += +r.debit; c += +r.credit;
+      xl.push([j.code, r.date, e?.compte, e?.nom, r.piece, r.libelle, r.jours, +r.debit || null, +r.credit || null]);
+      return `<tr><td>${dfr(r.date)}</td><td>${esc(e?.compte)}</td><td>${esc(e?.nom)}</td><td>${esc(r.piece)}</td><td>${esc(r.libelle)}</td><td class="num">${fmt(+r.debit)}</td><td class="num">${fmt(+r.credit)}</td></tr>`; }).join("");
+    gD += d; gC += c;
+    return `<div class="acc-block"><div class="acc-title">Journal ${esc(j.code)} — ${esc(j.nom)}</div><table><thead><tr><th>Date</th><th>Compte</th><th>Intitulé</th><th>Pièce</th><th>Libellé</th><th>Débit</th><th>Crédit</th></tr></thead>
+      <tbody>${trs}<tr class="tot"><td colspan="5">Total ${esc(j.nom)}</td><td class="num">${fmt0(d)}</td><td class="num">${fmt0(c)}</td></tr></tbody></table></div>`;
+  }).join("");
+  const body = html ? html + `<table style="margin-top:10px"><tr class="tot"><td>Total général</td><td class="num">${fmt0(gD)}</td><td class="num">${fmt0(gC)}</td></tr></table>` : `<div class="empty">Aucune écriture.</div>`;
+  reportOut("Journal", `du ${dfr(d1)} au ${dfr(d2)}`, body, `${S.soc.code}_journal_${d1}_${d2}.xlsx`, xl);
+}
+
+/* ---------- sortie rapport + impression ---------- */
+function reportOut(title, sub, body, xlsName, xl) {
+  $("#out").innerHTML = `<div class="view-head"><span class="grow"></span><button class="btn" id="r-xls">Exporter Excel</button><button class="btn primary" id="r-print">🖨 Imprimer / PDF</button></div>
+    <div class="report"><h3>${esc(title)}</h3><div class="rp-sub">${sub}</div>${body}</div>`;
+  $("#r-xls").onclick = () => exportXlsx(xlsName, title, xl);
+  $("#r-print").onclick = () => printDoc(title, sub, body);
+}
+function printDoc(title, sub, body, soc = S.soc) {
+  const now = new Date();
+  const lines = [soc.adresse, [soc.ville, soc.pays].filter(Boolean).join(" – "), [soc.tel && "Tél : " + soc.tel, soc.gsm && "GSM : " + soc.gsm].filter(Boolean).join("  "),
+    [soc.email, soc.nif && "NIF : " + soc.nif, soc.rc && "RC : " + soc.rc].filter(Boolean).join("  ·  ")].filter(Boolean);
+  $("#print-root").innerHTML = `
+    <div class="p-head">${soc.logo ? `<img src="${soc.logo}" alt="">` : ""}
+      <div class="soc"><b>${esc(soc.nom)}</b><br>${lines.map(esc).join("<br>")}</div>
+      <div class="when">Le : ${now.toLocaleDateString("fr-FR")}<br>à : ${now.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</div></div>
+    <div class="p-title">${esc(title)}</div><div class="p-sub">${sub}</div>
+    ${body}
+    ${soc.cachet ? `<div class="p-cachet"><img src="${soc.cachet}" alt=""></div>` : ""}
+    <div class="p-foot">${soc.pied_page ? `<img src="${soc.pied_page}" alt="">` : ""}</div>`;
+  setTimeout(() => window.print(), 150);
+}
+
+/* ---------- Excel ---------- */
+function exportXlsx(name, sheet, aoa) {
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws["!cols"] = aoa[0].map((_, i) => ({ wch: Math.min(40, Math.max(10, ...aoa.slice(0, 200).map((r) => String(r[i] ?? "").length + 2))) }));
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, sheet.slice(0, 31));
+  XLSX.writeFile(wb, name);
+}
+function downloadModeles() {
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Compte", "Nom", "Poste", "Téléphone", "Salaire de base", "Date d'embauche"], ["11896", "MOHAMED ABDELLAHI SEGHAYER", "Mécanicien", "", 6000, "2025-03-01"]]), "Employés");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Date", "Journal", "Compte", "Pièce", "Libellé", "Jours", "Débit", "Crédit"], ["2026-12-05", "SAL", "11896", "SALAIRE", "27 JOURS", 27, 5400, ""], ["2026-12-10", "AV", "11896", "AVANCE", "SALAIRE", "", "", 3000]]), "Écritures");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Compte", "Intitulé du compte", "Solde Débit", "Solde Crédit"], ["10011", "MAOULOUD ALIOUNE AHMED", 14000, ""], ["1019", "Cheikh El Wely OULD EDDE", "", 19840]]), "Balance d'ouverture");
+  XLSX.writeFile(wb, "Modeles_import_employes.xlsx");
+}
+const norm = (s) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+function readSheet(file) {
+  return file.arrayBuffer().then((buf) => {
+    const wb = XLSX.read(buf, { type: "array", cellDates: true });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: "" });
+    const h = rows.findIndex((r) => r.some((c) => /compte/.test(norm(c))));
+    if (h < 0) throw new Error("Colonne « Compte » introuvable dans la première feuille.");
+    return { head: rows[h].map(norm), data: rows.slice(h + 1).filter((r) => r.some((c) => c !== "" && c !== null)) };
+  });
+}
+function col(head, ...tests) { return head.findIndex((h) => tests.some((t) => t instanceof RegExp ? t.test(h) : h === t)); }
+function cellDate(v, fallback) {
+  if (v instanceof Date) return iso(v.getFullYear(), v.getMonth() + 1, v.getDate());
+  if (typeof v === "number" && v > 20000) { const d = XLSX.SSF.parse_date_code(v); return iso(d.y, d.m, d.d); }
+  const s = String(v || "").trim(); let m;
+  if ((m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})$/))) return iso(m[3].length === 2 ? 2000 + +m[3] : +m[3], +m[2], +m[1]);
+  if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})/))) return `${m[1]}-${m[2]}-${m[3]}`;
+  return fallback || null;
+}
+
+function dlgImport(kind = "employes") {
+  const y = S.exercice;
+  let parsed = null;
+  modal({
+    title: "Importer depuis Excel", wide: true,
+    body: `<div class="row"><label>Type de données<select id="i-kind">
+        <option value="employes">Fiches employés</option><option value="ecritures">Écritures (salaires, avances…)</option><option value="balance">Balance d'ouverture (soldes de départ)</option></select></label>
+        <label style="flex:2">Fichier Excel<input type="file" id="i-file" accept=".xlsx,.xls,.csv"></label></div>
+      <div class="row" id="i-bal-opts"><label>Date des soldes<input type="date" id="i-date" value="${iso(y, 1, 1)}"></label>
+        <label>Journal<select id="i-j">${S.journaux.map((j) => `<option value="${j.id}" ${j.code === "AN" ? "selected" : ""}>${esc(j.code)} — ${esc(j.nom)}</option>`).join("")}</select></label>
+        <label class="inline"><input type="checkbox" id="i-mk" checked> Créer les employés absents</label></div>
+      <p class="hint" id="i-help"></p>
+      <div id="i-prev"></div>`,
+    onOpen: (bg) => {
+      const help = { employes: "Colonnes reconnues : Compte, Nom (ou Intitulé), Poste, Téléphone, Salaire (de base), Date d'embauche. Les comptes existants sont mis à jour.",
+        ecritures: "Colonnes reconnues : Date, Journal (code), Compte, Pièce, Libellé, Jours, Débit, Crédit.",
+        balance: "Colonnes reconnues : Compte, Intitulé, Solde Débit, Solde Crédit (la balance exportée de Simple Compta convient). Une écriture « REPORT » est créée par compte." };
+      const k = $("#i-kind", bg); k.value = kind;
+      const upd = () => { $("#i-help", bg).textContent = help[k.value]; $("#i-bal-opts", bg).classList.toggle("hidden", k.value !== "balance"); $("#i-prev", bg).innerHTML = ""; parsed = null; $("#i-file", bg).value = ""; };
+      k.onchange = upd; upd();
+      $("#i-file", bg).onchange = async (ev) => {
+        try { parsed = await readSheet(ev.target.files[0]); }
+        catch (e) { parsed = null; return fail(e); }
+        const show = parsed.data.slice(0, 8);
+        $("#i-prev", bg).innerHTML = `<p style="margin:0 0 6px"><b>${parsed.data.length}</b> ligne(s) trouvée(s). Aperçu :</p><div class="preview-tbl"><table class="grid"><thead><tr>${parsed.head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>
+          <tbody>${show.map((r) => `<tr>${r.map((c) => `<td>${esc(c instanceof Date ? c.toLocaleDateString("fr-FR") : c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+      };
+    },
+    buttons: [{ label: "Annuler" }, { label: "Importer", cls: "primary", onClick: async (bg) => {
+      if (!parsed) { toast("Choisissez un fichier", "err"); return false; }
+      const k = $("#i-kind", bg).value;
+      const n = k === "employes" ? await importEmployes(parsed) : k === "ecritures" ? await importEcritures(parsed) : await importBalance(parsed, $("#i-date", bg).value, $("#i-j", bg).value, $("#i-mk", bg).checked);
+      toast(n, "ok"); await loadEmployes(); refreshView();
+    } }]
+  });
+}
+async function importEmployes({ head, data }) {
+  const c = { compte: col(head, /^compte/, /matricule/), nom: col(head, /^nom/, /intitule/), poste: col(head, /poste/, /fonction/), tel: col(head, /tel/), sal: col(head, /salaire/), date: col(head, /embauche/) };
+  if (c.compte < 0 || c.nom < 0) throw new Error("Colonnes « Compte » et « Nom » requises.");
+  const rows = data.map((r) => ({ societe_id: S.soc.id, compte: String(r[c.compte]).trim(), nom: String(r[c.nom]).trim().toUpperCase(),
+    ...(c.poste >= 0 && r[c.poste] !== "" ? { poste: String(r[c.poste]).trim() } : {}), ...(c.tel >= 0 && r[c.tel] !== "" ? { telephone: String(r[c.tel]).trim() } : {}),
+    ...(c.sal >= 0 && r[c.sal] !== "" ? { salaire_base: r2(num(r[c.sal])) } : {}), ...(c.date >= 0 && r[c.date] !== "" ? { date_embauche: cellDate(r[c.date]) } : {}) }))
+    .filter((r) => r.compte && r.nom);
+  const map = new Map(rows.map((r) => [r.compte, r]));
+  const all = [...map.values()];
+  for (let i = 0; i < all.length; i += 500) {
+    const { error } = await sb.from("rh_employes").upsert(all.slice(i, i + 500), { onConflict: "societe_id,compte" }); if (error) throw error;
+  }
+  return `${all.length} employé(s) importé(s) / mis à jour`;
+}
+async function importEcritures({ head, data }) {
+  const c = { date: col(head, /^date/, /^jour/), j: col(head, /journal/), compte: col(head, /^compte/), piece: col(head, /piece/), lib: col(head, /libelle/), jours: col(head, /^jours$/, /nb jours/), d: col(head, /^debit/), cr: col(head, /^credit/) };
+  if (c.date < 0 || c.compte < 0 || (c.d < 0 && c.cr < 0)) throw new Error("Colonnes « Date », « Compte », « Débit »/« Crédit » requises.");
+  const errs = []; const rows = [];
+  data.forEach((r, i) => {
+    const e = S.employes.find((x) => x.compte === String(r[c.compte]).trim());
+    const jc = c.j >= 0 ? String(r[c.j]).trim().toUpperCase() : "SAL";
+    const j = S.journaux.find((x) => x.code === jc || norm(x.nom) === norm(jc));
+    const date = cellDate(r[c.date]);
+    if (!e || !j || !date) { errs.push(`ligne ${i + 2}`); return; }
+    const debit = c.d >= 0 ? r2(num(r[c.d])) : 0, credit = c.cr >= 0 ? r2(num(r[c.cr])) : 0;
+    const jours = c.jours >= 0 && r[c.jours] !== "" ? num(r[c.jours]) : null;
+    if (!debit && !credit && jours === null) return;
+    rows.push({ societe_id: S.soc.id, journal_id: j.id, employe_id: e.id, date, piece: c.piece >= 0 ? String(r[c.piece]).trim().toUpperCase() || null : null,
+      libelle: c.lib >= 0 ? String(r[c.lib]).trim().toUpperCase() || null : null, jours, debit, credit });
+  });
+  for (let i = 0; i < rows.length; i += 500) { const { error } = await sb.from("rh_ecritures").insert(rows.slice(i, i + 500)); if (error) throw error; }
+  if (errs.length) toast(`Lignes ignorées (compte, journal ou date inconnus) : ${errs.slice(0, 15).join(", ")}${errs.length > 15 ? "…" : ""}`, "err");
+  return `${rows.length} écriture(s) importée(s)`;
+}
+async function importBalance({ head, data }, date, journalId, create) {
+  if (!date) throw new Error("Date des soldes requise.");
+  const c = { compte: col(head, /^compte/), nom: col(head, /intitule/, /^nom/), sd: col(head, /solde d/), sc: col(head, /solde c/) };
+  if (c.compte < 0 || (c.sd < 0 && c.sc < 0)) throw new Error("Colonnes « Compte » et « Solde Débit »/« Solde Crédit » requises.");
+  const lines = data.map((r) => ({ compte: String(r[c.compte]).trim(), nom: c.nom >= 0 ? String(r[c.nom]).trim().toUpperCase() : "", sd: c.sd >= 0 ? num(r[c.sd]) : 0, sc: c.sc >= 0 ? num(r[c.sc]) : 0 }))
+    .filter((l) => l.compte && /\d/.test(l.compte) && !/total/i.test(l.compte) && (l.sd || l.sc));
+  if (create) {
+    const miss = lines.filter((l) => !S.employes.some((e) => e.compte === l.compte)).map((l) => ({ societe_id: S.soc.id, compte: l.compte, nom: l.nom || l.compte }));
+    if (miss.length) { const { error } = await sb.from("rh_employes").insert(miss); if (error) throw error; await loadEmployes(); }
+  }
+  const rows = []; let skip = 0;
+  lines.forEach((l) => { const e = S.employes.find((x) => x.compte === l.compte); if (!e) { skip++; return; }
+    const s = r2(l.sd - l.sc);
+    rows.push({ societe_id: S.soc.id, journal_id: journalId, employe_id: e.id, date, piece: "REPORT", libelle: "SOLDE AU " + dfr(date), debit: s > 0 ? s : 0, credit: s < 0 ? -s : 0 }); });
+  for (let i = 0; i < rows.length; i += 500) { const { error } = await sb.from("rh_ecritures").insert(rows.slice(i, i + 500)); if (error) throw error; }
+  return `${rows.length} solde(s) de départ importé(s)${skip ? `, ${skip} compte(s) ignoré(s)` : ""}`;
+}
+
+/* ---------- UTILISATEURS (admin) ---------- */
+async function viewUtilisateurs() {
+  if (!isAdmin()) return;
+  setView("users", viewUtilisateurs);
+  const { data, error } = await sb.from("rh_membres").select("*").neq("role", "employe").order("created_at");
+  if (error) return fail(error);
+  const socName = (id) => id ? (S.societes.find((s) => s.id === id)?.code || "?") : "Toutes";
+  $("#main").innerHTML = `<div class="view-head"><h2>Utilisateurs (comptables & administrateurs)</h2><span class="grow"></span><button class="btn primary" id="u-add">+ Ajouter</button></div>
+    <div class="grid-wrap tall"><table class="grid"><thead><tr><th>Nom</th><th>Email</th><th>Rôle</th><th>Société</th><th></th></tr></thead><tbody>
+    ${data.map((m) => `<tr data-id="${m.user_id}"><td>${esc(m.nom)}</td><td>${esc(m.identifiant)}</td><td>${m.role === "admin" ? "Administrateur" : "Comptable"}</td><td>${esc(socName(m.societe_id))}</td>
+      <td class="actions">${m.user_id === S.user.id ? '<span class="tag">vous</span>' : '<button class="btn sm" data-a="pw">Mot de passe</button><button class="btn sm danger" data-a="del">Retirer</button>'}</td></tr>`).join("")}
+    </tbody></table></div>
+    <p class="hint" style="margin-top:8px">Les accès des employés se gèrent depuis « Fiches employés » › Accès.</p>`;
+  $("#u-add").onclick = () => modal({
+    title: "Ajouter un utilisateur",
+    body: `<div class="form2"><label>Nom<input id="u-nom"></label><label>Email<input id="u-email" type="email"></label>
+      <label>Mot de passe<input id="u-pw" value="${genPass()}"></label>
+      <label>Rôle<select id="u-role"><option value="comptable">Comptable</option><option value="admin">Administrateur</option></select></label>
+      <label class="full">Société<select id="u-soc"><option value="">Toutes les sociétés</option>${S.societes.map((s) => `<option value="${s.id}">${esc(s.code)} — ${esc(s.nom)}</option>`).join("")}</select></label></div>
+      <p class="hint">Si l'email a déjà un compte (autre application), il reçoit simplement l'accès ici et garde son mot de passe actuel.</p>`,
+    buttons: [{ label: "Annuler" }, { label: "Ajouter", cls: "primary", onClick: async (bg) => {
+      await callAdmin({ action: "create_comptable", nom: $("#u-nom", bg).value.trim(), email: $("#u-email", bg).value.trim(), password: $("#u-pw", bg).value, role: $("#u-role", bg).value, societe_id: $("#u-soc", bg).value || null });
+      toast("Utilisateur ajouté", "ok"); viewUtilisateurs();
+    } }]
+  });
+  $$("#main tbody tr").forEach((tr) => $$("button", tr).forEach((b) => b.onclick = async () => {
+    const id = tr.dataset.id;
+    if (b.dataset.a === "del") { if (!(await confirmBox("Retirer l'accès de cet utilisateur à la gestion des employés ?", "Retirer"))) return; try { await callAdmin({ action: "delete_access", user_id: id }); toast("Accès retiré", "ok"); viewUtilisateurs(); } catch (e) { fail(e); } }
+    if (b.dataset.a === "pw") modal({ title: "Nouveau mot de passe", body: `<label>Mot de passe<input id="p-pw" value="${genPass()}"></label>`,
+      buttons: [{ label: "Annuler" }, { label: "Enregistrer", cls: "primary", onClick: async (bg) => { await callAdmin({ action: "reset_password", user_id: id, password: $("#p-pw", bg).value }); toast("Mot de passe changé", "ok"); } }] });
+  }));
+}
+
+/* ---------- calculatrice ---------- */
+function buildCalc() {
+  const keys = ["7", "8", "9", "/", "4", "5", "6", "*", "1", "2", "3", "-", "0", ",", "C", "+", "←", "%", "(", "="];
+  const k = $("#calc-keys"); const d = $("#calc-disp");
+  k.innerHTML = keys.map((x) => `<button type="button" class="${x === "=" ? "eq" : ""}">${x}</button>`).join("");
+  const evalc = () => { const s = d.value.replace(/,/g, ".").replace(/\s/g, "");
+    if (!/^[0-9+\-*/().%]*$/.test(s)) return (d.value = "Erreur");
+    try { const v = Function(`"use strict";return (${s.replace(/%/g, "/100") || 0})`)(); d.value = String(r2(v)).replace(".", ","); } catch (_) { d.value = "Erreur"; } };
+  k.onclick = (e) => { const b = e.target.closest("button"); if (!b) return; const x = b.textContent;
+    if (x === "C") d.value = "0"; else if (x === "←") d.value = d.value.slice(0, -1) || "0"; else if (x === "=") evalc();
+    else d.value = (d.value === "0" || d.value === "Erreur") && !"+-*/%".includes(x) ? x : d.value + x; };
+  d.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); evalc(); } };
+}
+
+/* =================================================================
+   ESPACE EMPLOYÉ
+   ================================================================= */
+async function bootEmploye() {
+  show("emp");
+  $("#emp-out").onclick = logout;
+  $("#emp-pw").onclick = () => modal({ title: "Changer mon mot de passe",
+    body: `<label>Nouveau mot de passe<input id="np" type="password" minlength="6"></label><label>Confirmer<input id="np2" type="password"></label>`,
+    buttons: [{ label: "Annuler" }, { label: "Enregistrer", cls: "primary", onClick: async (bg) => {
+      const a = $("#np", bg).value, b = $("#np2", bg).value;
+      if (a.length < 6 || a !== b) { toast("6 caractères minimum, identiques", "err"); return false; }
+      const { error } = await sb.auth.updateUser({ password: a }); if (error) throw error; toast("Mot de passe changé", "ok"); } }] });
+  const { data: e, error } = await sb.from("rh_employes").select("*").eq("id", S.membre.employe_id).single();
+  if (error) return fail(error);
+  const { data: soc } = await sb.from("rh_societes").select("*").eq("id", e.societe_id).single();
+  const { data: jx } = await sb.from("rh_journaux").select("*").eq("societe_id", e.societe_id);
+  S.emp = e; S.empSoc = soc; S.journaux = jx || [];
+  $("#emp-soc").innerHTML = `${soc?.logo ? `<img src="${soc.logo}" alt="">` : '<span class="logo-mark sm">RH</span>'}<div><b>${esc(soc?.nom || "")}</b><div style="opacity:.8;font-size:12px">Mon relevé de salaire</div></div>`;
+  const y = new Date().getFullYear();
+  $("#emp-main").innerHTML = `<div class="emp-hello">Bonjour ${esc(e.nom)}</div>
+    <div class="emp-meta">Compte ${esc(e.compte)}${e.poste ? " · " + esc(e.poste) : ""}${+e.salaire_base ? " · Salaire de base " + fmt0(e.salaire_base) + " " + esc(soc?.devise || "") : ""}</div>
+    <div class="card" style="margin-bottom:12px"><div class="row">
+      <label>Période<select id="p-per"><option value="m">Ce mois-ci</option><option value="y" selected>Cette année</option><option value="py">Année précédente</option><option value="c">Personnalisée</option></select></label>
+      <label>Du<input type="date" id="p-d1" value="${iso(y, 1, 1)}"></label><label>Au<input type="date" id="p-d2" value="${iso(y, 12, 31)}"></label>
+      <button class="btn primary" id="p-go">Afficher</button></div></div>
+    <div class="kpis" id="p-kpi"></div>
+    <div class="view-head"><h2 style="font-size:16px">Mouvements</h2><span class="grow"></span><button class="btn" id="p-print">🖨 Imprimer / PDF</button></div>
+    <div class="grid-wrap tall" id="p-grid"></div>`;
+  $("#p-per").onchange = () => { const v = $("#p-per").value, t = new Date(), Y = t.getFullYear(), M = t.getMonth() + 1;
+    if (v === "m") { $("#p-d1").value = iso(Y, M, 1); $("#p-d2").value = iso(Y, M, lastDay(Y, M)); }
+    if (v === "y") { $("#p-d1").value = iso(Y, 1, 1); $("#p-d2").value = iso(Y, 12, 31); }
+    if (v === "py") { $("#p-d1").value = iso(Y - 1, 1, 1); $("#p-d2").value = iso(Y - 1, 12, 31); }
+    if (v !== "c") empLoad(); };
+  $("#p-go").onclick = empLoad;
+  empLoad();
+}
+async function empLoad() {
+  const d1 = $("#p-d1").value, d2 = $("#p-d2").value; const e = S.emp, cur = S.empSoc?.devise || "";
+  let rows;
+  try { rows = await fetchAll(() => sb.from("rh_ecritures").select("*").eq("employe_id", e.id).lte("date", d2).order("date").order("created_at")); }
+  catch (err) { return fail(err); }
+  const ant = rows.filter((r) => r.date < d1).reduce((s, r) => s + +r.debit - +r.credit, 0);
+  const per = rows.filter((r) => r.date >= d1);
+  const D = per.reduce((s, r) => s + +r.debit, 0), C = per.reduce((s, r) => s + +r.credit, 0), sol = ant + D - C;
+  $("#p-kpi").innerHTML = `<div class="kpi"><div class="l">Salaires & droits (débit)</div><div class="v">${fmt0(D)}</div></div>
+    <div class="kpi"><div class="l">Avances & versements (crédit)</div><div class="v">${fmt0(C)}</div></div>
+    <div class="kpi main"><div class="l">${sol >= 0 ? "Reste à vous payer" : "Avance à rembourser"} au ${dfr(d2)}</div><div class="v ${sol < 0 ? "neg" : "pos"}">${fmt0(Math.abs(sol))} ${esc(cur)}</div></div>`;
+  let s = ant;
+  const trs = (ant ? `<tr class="rep"><td>${dfr(d1)}</td><td></td><td>Report antérieur</td><td class="num">${ant > 0 ? fmt(ant) : ""}</td><td class="num">${ant < 0 ? fmt(-ant) : ""}</td><td class="num">${fmt0(ant)}</td></tr>` : "") +
+    per.map((r) => { s += +r.debit - +r.credit; return `<tr><td>${dfr(r.date)}</td><td>${esc(r.piece)}</td><td>${esc(r.libelle)}${r.jours != null ? ` (${r.jours} j)` : ""}</td><td class="num">${fmt(+r.debit)}</td><td class="num">${fmt(+r.credit)}</td><td class="num">${fmt0(s)}</td></tr>`; }).join("");
+  const table = `<table class="grid"><thead><tr><th>Date</th><th>Pièce</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde</th></tr></thead>
+    <tbody>${trs || `<tr><td colspan="6" class="empty">Aucun mouvement sur la période.</td></tr>`}</tbody>
+    <tfoot><tr><td colspan="3">Solde ${sol >= 0 ? "débiteur" : "créditeur"}</td><td class="num">${fmt0(D + (ant > 0 ? ant : 0))}</td><td class="num">${fmt0(C + (ant < 0 ? -ant : 0))}</td><td class="num">${fmt0(Math.abs(sol))}</td></tr></tfoot></table>`;
+  $("#p-grid").innerHTML = table;
+  $("#p-print").onclick = () => printDoc("Relevé de compte employé", `Compte ${esc(e.compte)} — ${esc(e.nom)} — du ${dfr(d1)} au ${dfr(d2)}`, table.replace(/class="grid"/, ""), S.empSoc);
+}
+
+/* démarrage */
+sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_OUT") show("login"); });
+boot();

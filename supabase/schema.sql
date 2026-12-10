@@ -1,0 +1,5 @@
+-- Schéma appliqué au projet Supabase (migrations rh_employes_schema, rh_revoke_trigger_fn).
+-- Tables : rh_societes, rh_membres, rh_journaux, rh_employes, rh_ecritures
+-- Fonctions : rh_is_admin(), rh_can_manage(uuid), rh_my_employe(), rh_my_societe(), rh_balance(uuid,date,date,uuid[])
+-- Les comptes créés avec user_metadata.app = 'rh' sont ignorés par les triggers des autres applications
+-- (mci_handle_new_user, handle_new_user).

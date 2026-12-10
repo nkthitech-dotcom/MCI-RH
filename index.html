@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gestion des employés – Salaires & avances</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Connexion -->
+<section id="login" class="screen">
+  <form id="login-form" class="login-card" autocomplete="on">
+    <div class="login-brand">
+      <div class="logo-mark">RH</div>
+      <div>
+        <h1>Gestion des employés</h1>
+        <p>Salaires · Avances · Relevés</p>
+      </div>
+    </div>
+    <label>Identifiant ou email
+      <input id="lg-user" name="username" required autocomplete="username" placeholder="ex. mci-11896 ou email">
+    </label>
+    <label>Mot de passe
+      <input id="lg-pass" name="password" type="password" required autocomplete="current-password">
+    </label>
+    <button class="btn primary block" type="submit">Se connecter</button>
+    <p id="lg-msg" class="msg"></p>
+    <p class="hint">Employés : utilisez l'identifiant remis par la comptabilité.</p>
+  </form>
+</section>
+
+<!-- Application comptable -->
+<section id="app" class="screen hidden">
+  <header class="toolbar">
+    <div class="tb-brand"><span class="logo-mark sm">RH</span><span>Gestion des employés</span></div>
+    <button class="tb-btn" data-act="ouvrir" title="Choisir une société">📂 Ouvrir</button>
+    <button class="tb-btn" data-act="info">ℹ️ Information</button>
+    <button class="tb-btn" data-act="employes">👥 Employés</button>
+    <label class="tb-ex">Exercice <select id="exercice"></select></label>
+    <div class="tb-menu">
+      <button class="tb-btn" data-menu="outils">🛠 Outils ▾</button>
+      <div class="menu" id="menu-outils">
+        <button data-act="import">Importer depuis Excel…</button>
+        <button data-act="modeles">Télécharger les modèles Excel</button>
+        <button data-act="journaux">Gérer les journaux…</button>
+        <button data-act="utilisateurs" class="admin-only">Utilisateurs & accès…</button>
+      </div>
+    </div>
+    <div class="tb-spacer"></div>
+    <span id="tb-user" class="tb-user"></span>
+    <button class="tb-btn" data-act="logout">⏻ Quitter</button>
+  </header>
+
+  <div class="layout">
+    <aside class="side">
+      <div class="side-sec">
+        <h4>Saisie</h4>
+        <ul id="jlist" class="nav"></ul>
+      </div>
+      <div class="side-sec">
+        <h4>Édition</h4>
+        <ul class="nav">
+          <li><button data-act="v-journal">📄 Journal</button></li>
+          <li><button data-act="v-gl">📒 Grand livre</button></li>
+          <li><button data-act="v-balance">⚖️ Balance</button></li>
+          <li><button data-act="employes">👥 Fiches employés</button></li>
+        </ul>
+      </div>
+      <div class="side-sec calc">
+        <h4>Calculatrice</h4>
+        <input id="calc-disp" class="calc-disp" value="0" aria-label="Calculatrice">
+        <div class="calc-keys" id="calc-keys"></div>
+      </div>
+    </aside>
+    <main id="main"></main>
+  </div>
+
+  <footer class="status">
+    <span>Exercice : <b id="st-ex"></b></span>
+    <span id="st-soc"></span>
+    <span class="grow"></span>
+    <span id="st-clock"></span>
+  </footer>
+</section>
+
+<!-- Espace employé -->
+<section id="emp" class="screen hidden">
+  <header class="emp-head">
+    <div class="emp-soc" id="emp-soc"></div>
+    <div class="emp-actions">
+      <button class="btn ghost sm" id="emp-pw">Mot de passe</button>
+      <button class="btn ghost sm" id="emp-out">Quitter</button>
+    </div>
+  </header>
+  <main class="emp-main" id="emp-main"></main>
+</section>
+
+<div id="modal-root"></div>
+<div id="toast"></div>
+<div id="print-root"></div>
+
+<script src="lib/supabase.js"></script>
+<script src="lib/xlsx.full.min.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
