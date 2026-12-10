@@ -79,10 +79,10 @@ async function callAdmin(body) {
 }
 
 /* ---------- fenêtres ---------- */
-function modal({ title, body, buttons = [], wide = false, onOpen }) {
+function modal({ title, body, buttons = [], wide = false, onOpen, cls = "" }) {
   const bg = document.createElement("div");
   bg.className = "modal-bg";
-  bg.innerHTML = `<div class="modal ${wide ? "wide" : ""}" role="dialog" aria-modal="true">
+  bg.innerHTML = `<div class="modal ${wide ? "wide" : ""} ${cls}" role="dialog" aria-modal="true">
     <div class="modal-h"><h3>${esc(title)}</h3><button class="x" aria-label="Fermer">×</button></div>
     <div class="modal-b">${body}</div>
     <div class="modal-f"></div></div>`;
@@ -231,7 +231,7 @@ document.addEventListener("click", (e) => {
   ({
     info: dlgInfo, employes: viewEmployes, import: dlgImport, modeles: downloadModeles,
     journaux: dlgJournaux, utilisateurs: () => viewParametres(), parametres: () => viewParametres(),
-    "v-journal": viewJournal, "v-gl": () => viewGL(), "v-balance": viewBalance, "v-abs": viewAbsences
+    "v-journal": viewJournal, "v-gl": () => viewGL(), "v-balance": () => viewBalance(), "v-abs": viewAbsences
   })[act]?.();
 });
 
@@ -676,49 +676,99 @@ function empRange(from, to) {
   return S.employes.filter((e) => String(e.compte).localeCompare(lo, "fr") >= 0 && String(e.compte).localeCompare(hi, "fr") <= 0);
 }
 
+/* ---------- Fenêtres de critères (comme Simple Compta) ---------- */
+const ICON_LIST = `<svg viewBox="0 0 20 16" width="20" height="16" aria-hidden="true"><rect x="1" y="1" width="18" height="14" rx="2" fill="#d4261c"/><rect x="5" y="4" width="10" height="1.8" fill="#ffd400"/><rect x="5" y="7.2" width="10" height="1.8" fill="#ffd400"/><rect x="5" y="10.4" width="10" height="1.8" fill="#ffd400"/></svg>`;
+function cptField(id, val) {
+  return `<div class="sc-cpt"><input id="${id}" class="sc-in" value="${esc(val)}" autocomplete="off" inputmode="numeric">
+    <button type="button" class="sc-list" data-pick="${id}" title="Liste des comptes">${ICON_LIST}</button><div class="sc-name" id="${id}-nom"></div></div>`;
+}
+function bindCpt(bg, id) {
+  const inp = $("#" + id, bg), nm = $("#" + id + "-nom", bg);
+  const upd = () => { const e = S.employes.find((x) => x.compte === inp.value.trim()); nm.textContent = e ? e.nom : ""; };
+  inp.addEventListener("input", upd); inp.addEventListener("focus", () => inp.select()); upd();
+  $(`[data-pick="${id}"]`, bg).onclick = () => pickCompte((e) => { inp.value = e.compte; upd(); inp.focus(); });
+}
+function pickCompte(onPick) {
+  const rows = (q) => { q = q.trim().toLowerCase();
+    return S.employes.filter((e) => !q || String(e.compte).toLowerCase().startsWith(q) || e.nom.toLowerCase().includes(q)).slice(0, 400)
+      .map((e) => `<tr class="click" data-c="${esc(e.compte)}"><td>${esc(e.compte)}</td><td>${esc(e.nom)}</td></tr>`).join("") || `<tr><td colspan="2" class="empty">Aucun compte</td></tr>`; };
+  modal({ title: "Liste des comptes", cls: "sc",
+    body: `<input id="pk-q" class="sc-in" placeholder="Rechercher par numéro ou par nom…">
+      <div class="preview-tbl" style="max-height:340px;background:#fff"><table class="grid"><thead><tr><th>Compte</th><th>Intitulé du compte</th></tr></thead><tbody id="pk-tb">${rows("")}</tbody></table></div>`,
+    buttons: [{ label: "✖ Fermer", cls: "sc-btn" }],
+    onOpen: (bg) => {
+      const bind = () => $$("#pk-tb tr[data-c]", bg).forEach((tr) => tr.onclick = () => { const e = S.employes.find((x) => x.compte === tr.dataset.c); bg.remove(); onPick(e); });
+      $("#pk-q", bg).oninput = (ev) => { $("#pk-tb", bg).innerHTML = rows(ev.target.value); bind(); };
+      $("#pk-q", bg).onkeydown = (ev) => { if (ev.key === "Enter") { ev.preventDefault(); ev.stopPropagation(); $("#pk-tb tr[data-c]", bg)?.click(); } };
+      bind();
+    } });
+}
+function ddmm(id, val) { return `<span class="sc-date"><input id="${id}" class="sc-in dd" value="${esc(val)}" maxlength="5" inputmode="numeric" placeholder="jj/mm"><span>/${S.exercice}</span></span>`; }
+function parseDdmm(v, label) {
+  const m = String(v || "").trim().match(/^(\d{1,2})[\/.\-]?(\d{1,2})$/);
+  if (!m) throw new Error(`${label} : date invalide (format jj/mm)`);
+  const d = +m[1], mo = +m[2];
+  if (mo < 1 || mo > 12 || d < 1 || d > lastDay(S.exercice, mo)) throw new Error(`${label} : date invalide`);
+  return iso(S.exercice, mo, d);
+}
+function enterGo(bg) {
+  bg.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); $(".modal-f .sc-go", bg)?.click(); } });
+}
+function reportShell(title, onCrit) {
+  $("#main").innerHTML = `<div class="view-head"><h2>${title}</h2><span class="grow"></span><button class="btn" id="crit">⚙ Critères…</button></div>
+    <div id="out"><div class="empty">Choisissez les critères puis cliquez sur « Aperçu ».</div></div>`;
+  $("#crit").onclick = onCrit;
+}
+const firstCpt = () => S.employes[0]?.compte || "";
+const lastCpt = () => S.employes[S.employes.length - 1]?.compte || "";
+
 /* ---------- GRAND LIVRE ---------- */
 function viewGL(opt = {}) {
-  setView("gl", () => viewGL(opt));
-  const y = S.exercice;
-  $("#main").innerHTML = `<div class="view-head"><h2>Grand livre des employés</h2></div>
-    <div class="card"><div class="row">
-      ${compteFilter(opt.cpt || "")}
-      <label>Du<input type="date" id="f-d1" value="${opt.d1 || iso(y, 1, 1)}"></label>
-      <label>Au<input type="date" id="f-d2" value="${opt.d2 || iso(y, 12, 31)}"></label>
-      <label class="inline"><input type="checkbox" id="f-break"> Saut de page</label>
-      <label class="inline"><input type="checkbox" id="f-mvt" checked> Seulement les comptes mouvementés</label>
-      <button class="btn primary" id="f-go">Aperçu</button></div>
-      ${compteRange()}
-      <details style="margin-top:8px"><summary>Journaux</summary>${journalChecks()}</details></div>
-    <div id="out" style="margin-top:12px"></div>`;
-  $("#f-go").onclick = runGL;
-  $("#f-cpt").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); runGL(); } });
-  $("#f-cpt").focus();
-  if (opt.run) runGL();
+  setView("gl", () => viewGL({ rerun: true }));
+  reportShell("Grand livre", dlgGL);
+  if (opt.cpt) { S.glP = { d1: "01/01", d2: "31/12", brk: false, ...(S.glP || {}), from: opt.cpt, to: opt.cpt }; return runGL(); }
+  if (opt.rerun && S.glP) return runGL();
+  dlgGL();
+}
+function dlgGL() {
+  const p = S.glP || { from: firstCpt(), to: lastCpt(), d1: "01/01", d2: "31/12", brk: false };
+  modal({ title: "Grand livre", cls: "sc",
+    body: `<div class="sc-grid"><label>Comptes du</label>${cptField("g-from", p.from)}<label>Au</label>${cptField("g-to", p.to)}</div>
+      <div class="sc-line"><label>Du</label>${ddmm("g-d1", p.d1)}<label style="margin-left:24px">Au</label>${ddmm("g-d2", p.d2)}
+        <span class="grow"></span><label class="inline"><input type="checkbox" id="g-brk" ${p.brk ? "checked" : ""}> Saut de page</label></div>`,
+    onOpen: (bg) => { bindCpt(bg, "g-from"); bindCpt(bg, "g-to"); enterGo(bg); },
+    buttons: [
+      { label: "🔍 Aperçu", cls: "sc-btn sc-go", onClick: async (bg) => {
+        const np = { from: $("#g-from", bg).value.trim(), to: $("#g-to", bg).value.trim(), d1: $("#g-d1", bg).value.trim(), d2: $("#g-d2", bg).value.trim(), brk: $("#g-brk", bg).checked };
+        try { if (parseDdmm(np.d1, "Du") > parseDdmm(np.d2, "Au")) throw new Error("La date « Du » est après la date « Au »"); }
+        catch (e) { toast(e.message, "err"); return false; }
+        S.glP = np; runGL();
+      } },
+      { label: "✖ Fermer", cls: "sc-btn" }] });
 }
 async function runGL() {
-  const emps = resolveEmps(); if (!emps.length) return;
-  const d1 = $("#f-d1").value, d2 = $("#f-d2").value, jx = selectedJournaux(), onlyMvt = $("#f-mvt").checked, brk = $("#f-break").checked;
-  if (!d1 || !d2 || d1 > d2) return toast("Période invalide", "err");
+  const p = S.glP; let d1, d2;
+  try { d1 = parseDdmm(p.d1, "Du"); d2 = parseDdmm(p.d2, "Au"); } catch (e) { return toast(e.message, "err"); }
+  const emps = empRange(p.from, p.to), brk = p.brk;
+  if (!emps.length) { $("#out").innerHTML = `<div class="empty">Aucun compte entre ${esc(p.from)} et ${esc(p.to)}.</div>`; return; }
   $("#out").innerHTML = `<div class="empty">Calcul…</div>`;
   const ids = emps.map((e) => e.id);
   let rows = [];
   try {
     for (let i = 0; i < ids.length; i += 150) {
       const chunk = ids.slice(i, i + 150);
-      rows.push(...await fetchAll(() => { let q = sb.from("rh_ecritures").select("*").eq("societe_id", S.soc.id).in("employe_id", chunk).lte("date", d2); if (jx) q = q.in("journal_id", jx); return q.order("date").order("created_at"); }));
+      rows.push(...await fetchAll(() => sb.from("rh_ecritures").select("*").eq("societe_id", S.soc.id).in("employe_id", chunk).lte("date", d2).order("date").order("created_at")));
     }
   } catch (e) { return fail(e); }
   const by = {}; rows.forEach((r) => (by[r.employe_id] ||= []).push(r));
   const blocks = []; const xl = [["Compte", "Nom", "Date", "Journal", "N° Pièce", "Libellé", "Débit", "Crédit", "Solde"]];
   let gD = 0, gC = 0;
-  emps.forEach((e, idx) => {
+  emps.forEach((e) => {
     const list = by[e.id] || [];
     const ant = list.filter((r) => r.date < d1).reduce((s, r) => s + +r.debit - +r.credit, 0);
     const per = list.filter((r) => r.date >= d1);
-    if (onlyMvt && !per.length && !ant) return;
-    let sol = ant, tD = 0, tC = 0;
-    let trs = "";
+    if (!per.length && !ant) return;
+    let sol = ant, tD = 0, tC = 0, trs = "";
     if (ant) { trs += `<tr class="rep"><td>${dfr(d1)}</td><td></td><td></td><td>Report antérieur</td><td class="num">${ant > 0 ? fmt(ant) : ""}</td><td class="num">${ant < 0 ? fmt(-ant) : ""}</td><td class="num">${fmt0(ant)}</td></tr>`;
       xl.push([e.compte, e.nom, d1, "", "", "Report antérieur", ant > 0 ? ant : null, ant < 0 ? -ant : null, ant]); }
     per.forEach((r) => { sol += +r.debit - +r.credit; tD += +r.debit; tC += +r.credit;
@@ -729,49 +779,115 @@ async function runGL() {
       <table><thead><tr><th>Date</th><th>Journal</th><th>N° Pièce</th><th>Libellé</th><th>Débit</th><th>Crédit</th><th>Solde</th></tr></thead><tbody>${trs}
       <tr class="tot"><td colspan="4">Compte ${esc(e.compte)} — ${esc(e.nom)} &nbsp; Solde ${sol >= 0 ? "Débiteur" : "Créditeur"}</td><td class="num">${fmt0(D)}</td><td class="num">${fmt0(C)}</td><td class="num">${fmt0(Math.abs(sol))}</td></tr></tbody></table></div>`);
   });
-  const title = "Grand livre", sub = `${cptLabel(emps)} — du ${dfr(d1)} au ${dfr(d2)}`;
+  const from = emps[0].compte, to = emps[emps.length - 1].compte;
+  const sub = `${from === to ? `Compte ${esc(from)} — ${esc(emps[0].nom)}` : `Comptes du ${esc(from)} au ${esc(to)}`} — du ${dfr(d1)} au ${dfr(d2)}`;
   const body = blocks.join("") + (blocks.length > 1 ? `<table style="margin-top:10px"><tr class="tot"><td>Total général</td><td class="num">${fmt0(gD)}</td><td class="num">${fmt0(gC)}</td><td class="num">${fmt0(gD - gC)}</td></tr></table>` : "");
-  reportOut(title, sub, blocks.length ? body : `<div class="empty">Aucun mouvement.</div>`, `${S.soc.code}_grand_livre_${d1}_${d2}.xlsx`, xl);
+  reportOut("Grand livre", sub, blocks.length ? body : `<div class="empty">Aucun mouvement sur la période.</div>`, `${S.soc.code}_grand_livre_${d1}_${d2}.xlsx`, xl);
 }
 
 /* ---------- BALANCE ---------- */
-function viewBalance() {
-  setView("balance", viewBalance);
-  const y = S.exercice;
-  $("#main").innerHTML = `<div class="view-head"><h2>Balance des employés</h2></div>
-    <div class="card"><div class="row">
-      <label>Du<input type="date" id="f-d1" value="${iso(y, 1, 1)}"></label>
-      <label>Au<input type="date" id="f-d2" value="${iso(y, 12, 31)}"></label>
-      ${compteFilter()}
-      <label class="inline"><input type="checkbox" id="f-ant" checked> Inclure le report antérieur</label>
-      <label class="inline"><input type="checkbox" id="f-zero" checked> Masquer les comptes à zéro</label>
-      <button class="btn primary" id="f-go">Aperçu</button></div>
-      ${compteRange()}
-      <details style="margin-top:8px"><summary>Journaux</summary>${journalChecks()}</details></div>
-    <div id="out" style="margin-top:12px"></div>`;
-  $("#f-go").onclick = runBalance;
-  $("#f-cpt").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); runBalance(); } });
+function viewBalance(opt = {}) {
+  setView("balance", () => viewBalance({ rerun: true }));
+  reportShell("Balance", dlgBalance);
+  if (opt.rerun && S.balP) return runBalance();
+  dlgBalance();
+}
+function dlgBalance() {
+  const p = S.balP || { d1: "01/01", d2: "31/12", useCpt: true, from: firstCpt(), to: lastCpt(), useJx: true, jx: S.journaux.map((j) => j.id),
+    st: false, stLen: 1, det: true, sep: true, ant: true, zero: true, more: true };
+  const jxSet = new Set(p.jx);
+  modal({ title: "Balance", cls: "sc",
+    body: `<div class="sc-line" style="justify-content:center"><label>Du</label>${ddmm("b-d1", p.d1)}<label style="margin-left:24px">Au</label>${ddmm("b-d2", p.d2)}</div>
+      <div class="sc-grid"><label class="inline"><input type="checkbox" id="b-ucpt" ${p.useCpt ? "checked" : ""}> Comptes du</label>${cptField("b-from", p.from)}
+        <label>Au</label>${cptField("b-to", p.to)}</div>
+      <div id="b-more" class="${p.more ? "" : "hidden"}">
+        <div class="sc-sep"></div>
+        <div class="sc-grid" style="margin-top:10px"><label class="inline"><input type="checkbox" id="b-ujx" ${p.useJx ? "checked" : ""}> Journaux</label>
+          <div class="sc-dd" id="b-dd"><button type="button" class="sc-in sc-dd-btn" id="b-ddbtn"><span id="b-ddtxt"></span><b>▾</b></button>
+            <div class="sc-dd-panel">${S.journaux.map((j) => `<label class="inline"><input type="checkbox" value="${j.id}" ${jxSet.has(j.id) ? "checked" : ""}> ${esc(j.nom)}</label>`).join("")}
+              <div class="sc-dd-act"><button type="button" class="btn sm" data-all="1">Tous</button><button type="button" class="btn sm" data-all="0">Aucun</button></div></div></div></div>
+        <div class="sc-line" style="margin-top:12px"><label class="inline"><input type="checkbox" id="b-st" ${p.st ? "checked" : ""}> Sous Total</label>
+          <select id="b-stlen" class="sc-in">${[[1, "Classe (1er chiffre)"], [2, "2 premiers chiffres"], [3, "3 premiers chiffres"]].map(([v, l]) => `<option value="${v}" ${+p.stLen === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+          <label class="inline"><input type="checkbox" id="b-det" ${p.det ? "checked" : ""}> Détails</label>
+          <span class="grow"></span><label class="inline"><input type="checkbox" id="b-sep" ${p.sep ? "checked" : ""}> Séparateur lignes</label></div>
+        <div class="sc-line" style="margin-top:8px"><label class="inline"><input type="checkbox" id="b-ant" ${p.ant ? "checked" : ""}> Report antérieur</label>
+          <label class="inline"><input type="checkbox" id="b-zero" ${p.zero ? "checked" : ""}> Masquer les comptes soldés à zéro</label></div>
+      </div>`,
+    onOpen: (bg) => {
+      bindCpt(bg, "b-from"); bindCpt(bg, "b-to"); enterGo(bg);
+      const dd = $("#b-dd", bg);
+      const txt = () => { const names = $$(".sc-dd-panel input:checked", bg).map((c) => jById(c.value)?.nom); $("#b-ddtxt", bg).textContent = names.join(",") || "(aucun)"; };
+      $("#b-ddbtn", bg).onclick = () => dd.classList.toggle("open");
+      $$(".sc-dd-panel input", bg).forEach((c) => c.onchange = txt);
+      $$("[data-all]", bg).forEach((b) => b.onclick = () => { $$(".sc-dd-panel input", bg).forEach((c) => c.checked = b.dataset.all === "1"); txt(); });
+      bg.addEventListener("mousedown", (e) => { if (!e.target.closest("#b-dd")) dd.classList.remove("open"); });
+      const state = () => {
+        const c = $("#b-ucpt", bg).checked; ["b-from", "b-to"].forEach((id) => { $("#" + id, bg).disabled = !c; $(`[data-pick="${id}"]`, bg).disabled = !c; });
+        $("#b-ddbtn", bg).disabled = !$("#b-ujx", bg).checked; if (!$("#b-ujx", bg).checked) dd.classList.remove("open");
+        const st = $("#b-st", bg).checked; $("#b-stlen", bg).disabled = !st; $("#b-det", bg).disabled = !st;
+      };
+      ["b-ucpt", "b-ujx", "b-st"].forEach((id) => $("#" + id, bg).addEventListener("change", state));
+      txt(); state();
+      const more = $(".modal-f .left", bg); if (more) more.textContent = p.more ? "<<Moins" : "Plus>>";
+    },
+    buttons: [
+      { label: "<<Moins", cls: "sc-btn left", onClick: async (bg) => {
+        const box = $("#b-more", bg); box.classList.toggle("hidden");
+        $(".modal-f .left", bg).textContent = box.classList.contains("hidden") ? "Plus>>" : "<<Moins";
+        return false;
+      } },
+      { label: "🔍 Aperçu", cls: "sc-btn sc-go", onClick: async (bg) => {
+        const np = { d1: $("#b-d1", bg).value.trim(), d2: $("#b-d2", bg).value.trim(), useCpt: $("#b-ucpt", bg).checked,
+          from: $("#b-from", bg).value.trim(), to: $("#b-to", bg).value.trim(), useJx: $("#b-ujx", bg).checked,
+          jx: $$(".sc-dd-panel input:checked", bg).map((c) => c.value), st: $("#b-st", bg).checked, stLen: +$("#b-stlen", bg).value,
+          det: $("#b-det", bg).checked, sep: $("#b-sep", bg).checked, ant: $("#b-ant", bg).checked, zero: $("#b-zero", bg).checked,
+          more: !$("#b-more", bg).classList.contains("hidden") };
+        try { if (parseDdmm(np.d1, "Du") > parseDdmm(np.d2, "Au")) throw new Error("La date « Du » est après la date « Au »"); }
+        catch (e) { toast(e.message, "err"); return false; }
+        if (np.useJx && !np.jx.length) { toast("Cochez au moins un journal", "err"); return false; }
+        S.balP = np; runBalance();
+      } },
+      { label: "✖ Fermer", cls: "sc-btn" }] });
 }
 async function runBalance() {
-  const d1 = $("#f-d1").value, d2 = $("#f-d2").value; if (!d1 || !d2 || d1 > d2) return toast("Période invalide", "err");
-  const inc = $("#f-ant").checked, hideZero = $("#f-zero").checked;
-  const emps = resolveEmps(); if (!emps.length) return;
+  const p = S.balP; let d1, d2;
+  try { d1 = parseDdmm(p.d1, "Du"); d2 = parseDdmm(p.d2, "Au"); } catch (e) { return toast(e.message, "err"); }
+  const emps = p.useCpt ? empRange(p.from, p.to) : S.employes;
   const set = new Set(emps.map((e) => e.id));
-  const { data, error } = await sb.rpc("rh_balance", { soc: S.soc.id, d1, d2, journaux: selectedJournaux() });
+  const jx = p.useJx && p.jx.length < S.journaux.length ? p.jx.filter((id) => jById(id)) : null;
+  $("#out").innerHTML = `<div class="empty">Calcul…</div>`;
+  const { data, error } = await sb.rpc("rh_balance", { soc: S.soc.id, d1, d2, journaux: jx });
   if (error) return fail(error);
-  let T = [0, 0, 0, 0, 0];
+  const inc = p.ant;
   const lines = data.filter((b) => set.has(b.employe_id)).sort(cmpCompte).map((b) => {
     const ant = inc ? +b.anterieur : 0, md = +b.mvt_debit, mc = +b.mvt_credit, s = ant + md - mc;
-    return { ...b, ant, md, mc, sd: s > 0 ? s : 0, sc: s < 0 ? -s : 0 };
-  }).filter((l) => !hideZero || l.ant || l.md || l.mc);
-  lines.forEach((l) => { T[0] += l.ant; T[1] += l.md; T[2] += l.mc; T[3] += l.sd; T[4] += l.sc; });
-  const ant = inc ? `<th>Report antérieur</th>` : "";
-  const body = `<table><thead><tr><th>Compte</th><th>Intitulé du compte</th>${ant}<th>Mvt Débit</th><th>Mvt Crédit</th><th>Solde Débit</th><th>Solde Crédit</th></tr></thead><tbody>
-    ${lines.map((l) => `<tr><td>${esc(l.compte)}</td><td>${esc(l.nom)}</td>${inc ? `<td class="num">${fmt(l.ant)}</td>` : ""}<td class="num">${fmt(l.md)}</td><td class="num">${fmt(l.mc)}</td><td class="num">${fmt(l.sd)}</td><td class="num">${fmt(l.sc)}</td></tr>`).join("")}
-    <tr class="tot"><td colspan="2">Total (${lines.length} comptes)</td>${inc ? `<td class="num">${fmt0(T[0])}</td>` : ""}<td class="num">${fmt0(T[1])}</td><td class="num">${fmt0(T[2])}</td><td class="num">${fmt0(T[3])}</td><td class="num">${fmt0(T[4])}</td></tr></tbody></table>`;
-  const xl = [["Compte", "Intitulé du compte", ...(inc ? ["Report antérieur"] : []), "Mvt Débit", "Mvt Crédit", "Solde Débit", "Solde Crédit"],
-    ...lines.map((l) => [l.compte, l.nom, ...(inc ? [l.ant] : []), l.md, l.mc, l.sd, l.sc]), ["", "TOTAL", ...(inc ? [T[0]] : []), T[1], T[2], T[3], T[4]]];
-  reportOut("Balance", `${emps.length < S.employes.length ? cptLabel(emps) + " — " : ""}du ${dfr(d1)} au ${dfr(d2)}`, lines.length ? body : `<div class="empty">Aucun compte.</div>`, `${S.soc.code}_balance_${d1}_${d2}.xlsx`, xl);
+    return { compte: b.compte, nom: b.nom, ant, md, mc, sd: s > 0 ? s : 0, sc: s < 0 ? -s : 0 };
+  }).filter((l) => !p.zero || l.ant || l.md || l.mc);
+  const add = (T, l) => { T[0] += l.ant; T[1] += l.md; T[2] += l.mc; T[3] += l.sd; T[4] += l.sc; };
+  const cells = (T) => `${inc ? `<td class="num">${fmt0(T[0])}</td>` : ""}<td class="num">${fmt0(T[1])}</td><td class="num">${fmt0(T[2])}</td><td class="num">${fmt0(T[3])}</td><td class="num">${fmt0(T[4])}</td>`;
+  const line = (l) => `<tr><td>${esc(l.compte)}</td><td>${esc(l.nom)}</td>${inc ? `<td class="num">${fmt(l.ant)}</td>` : ""}<td class="num">${fmt(l.md)}</td><td class="num">${fmt(l.mc)}</td><td class="num">${fmt(l.sd)}</td><td class="num">${fmt(l.sc)}</td></tr>`;
+  const xlLine = (l) => [l.compte, l.nom, ...(inc ? [l.ant] : []), l.md, l.mc, l.sd, l.sc];
+  const xl = [["Compte", "Intitulé du compte", ...(inc ? ["Report antérieur"] : []), "Mvt Débit", "Mvt Crédit", "Solde Débit", "Solde Crédit"]];
+  const G = [0, 0, 0, 0, 0]; let trs = "";
+  if (p.st) {
+    const groups = new Map();
+    lines.forEach((l) => { const k = String(l.compte).slice(0, p.stLen); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(l); });
+    groups.forEach((ls, k) => {
+      const T = [0, 0, 0, 0, 0];
+      ls.forEach((l) => { add(T, l); add(G, l); if (p.det) { trs += line(l); xl.push(xlLine(l)); } });
+      const lab = `${p.stLen === 1 ? "Total classe" : "Sous-total"} ${esc(k)} (${ls.length} compte${ls.length > 1 ? "s" : ""})`;
+      trs += `<tr class="sub"><td colspan="2">${lab}</td>${cells(T)}</tr>`;
+      xl.push(["", lab.replace(/&amp;/g, "&"), ...(inc ? [T[0]] : []), T[1], T[2], T[3], T[4]]);
+    });
+  } else lines.forEach((l) => { add(G, l); trs += line(l); xl.push(xlLine(l)); });
+  xl.push(["", "TOTAL", ...(inc ? [G[0]] : []), G[1], G[2], G[3], G[4]]);
+  const body = `<table class="${p.sep ? "" : "nosep"}"><thead><tr><th>Compte</th><th>Intitulé du compte</th>${inc ? "<th>Report antérieur</th>" : ""}<th>Mvt Débit</th><th>Mvt Crédit</th><th>Solde Débit</th><th>Solde Crédit</th></tr></thead><tbody>
+    ${trs}<tr class="tot"><td colspan="2">Total général (${lines.length} comptes)</td>${cells(G)}</tr></tbody></table>`;
+  const parts = [];
+  if (p.useCpt && emps.length) parts.push(`Comptes du ${esc(emps[0].compte)} au ${esc(emps[emps.length - 1].compte)}`);
+  parts.push(`du ${dfr(d1)} au ${dfr(d2)}`);
+  if (jx) parts.push(`Journaux : ${jx.map((id) => esc(jById(id)?.nom)).join(", ")}`);
+  reportOut("Balance", parts.join(" — "), lines.length ? body : `<div class="empty">Aucun compte.</div>`, `${S.soc.code}_balance_${d1}_${d2}.xlsx`, xl);
 }
 
 /* ---------- JOURNAL (édition) ---------- */
