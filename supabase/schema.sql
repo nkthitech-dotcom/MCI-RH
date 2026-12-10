@@ -7,3 +7,4 @@
 -- table rh_salaires_generes, fonction rh_sync_salaires(soc, emp), trigger rh_emp_salaire sur rh_employes.
 -- Migration rh_role_consultation : rôle 'lecture', rh_membres.actif, fonction rh_can_read(soc) pour les lectures.
 -- Migration rh_garder_un_admin : trigger qui refuse toute modification laissant zéro administrateur actif.
+-- Migration rh_role_absences : rôle 'absences' (journal ABS + fiche des absences), fonctions rh_can_abs, rh_is_abs_journal.

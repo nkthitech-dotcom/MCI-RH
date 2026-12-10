@@ -32,6 +32,9 @@ const lastDay = (y, m) => new Date(y, m, 0).getDate();
 const cmpCompte = (a, b) => String(a.compte).localeCompare(String(b.compte), "fr");
 const isManager = () => S.membre && (S.membre.role === "admin" || S.membre.role === "comptable");
 const isAdmin = () => S.membre && S.membre.role === "admin";
+const isAbs = () => S.membre && S.membre.role === "absences";
+const canEdit = () => isManager() || (isAbs() && (S.journal?.code || "").toUpperCase() === "ABS");
+const ABS_ACTIONS = ["v-abs", "modeles"];
 const empById = (id) => S.employes.find((e) => e.id === id);
 const jById = (id) => S.journaux.find((j) => j.id === id);
 
@@ -160,7 +163,8 @@ async function bootManager() {
   $("#tb-user").textContent = qui === roleName(S.membre.role) ? qui : qui + " · " + roleName(S.membre.role);
   $("#tb-user").title = S.user.email;
   $$(".admin-only").forEach((b) => b.classList.toggle("hidden", !isAdmin()));
-  document.body.classList.toggle("ro", !isManager());
+  document.body.classList.toggle("ro", !isManager() && !isAbs());
+  document.body.classList.toggle("role-abs", isAbs());
   const ex = $("#exercice"); const y0 = new Date().getFullYear();
   ex.innerHTML = "";
   for (let y = y0 + 1; y >= 2022; y--) ex.insertAdjacentHTML("beforeend", `<option ${y === S.exercice ? "selected" : ""}>${y}</option>`);
@@ -188,6 +192,12 @@ async function openSociete(id) {
   document.title = S.soc.code + " · Gestion des employés";
   await syncSalaires();
   await Promise.all([loadJournaux(), loadEmployes()]);
+  if (isAbs()) {
+    S.journal = S.journaux.find((j) => (j.code || "").toUpperCase() === "ABS") || null;
+    renderJList();
+    if (!S.journal) { $("#main").innerHTML = `<div class="empty">Cette société n'a pas de journal « ABS » (Absences). Demandez à l'administrateur de le créer.</div>`; return; }
+    return viewSaisie();
+  }
   S.journal = S.journaux.find((j) => j.code === "SAL") || S.journaux[0] || null;
   renderJList();
   viewSaisie();
@@ -206,7 +216,8 @@ async function loadEmployes() {
 }
 
 function renderJList() {
-  $("#jlist").innerHTML = S.journaux.map((j) =>
+  const list = isAbs() ? S.journaux.filter((j) => (j.code || "").toUpperCase() === "ABS") : S.journaux;
+  $("#jlist").innerHTML = list.map((j) =>
     `<li><button data-j="${j.id}" class="${S.view === "saisie" && S.journal?.id === j.id ? "active" : ""}"><span class="jcode">${esc(j.code)}</span>${esc(j.nom)}</button></li>`).join("");
   $$("#jlist button").forEach((b) => b.onclick = () => { document.body.classList.remove("side-open"); S.journal = jById(b.dataset.j); viewSaisie(); });
 }
@@ -229,6 +240,7 @@ document.addEventListener("click", (e) => {
   if (act === "ouvrir") return dlgOuvrir();
   if (act === "installer") return installApp();
   if (!S.soc) return dlgOuvrir();
+  if (isAbs() && !ABS_ACTIONS.includes(act)) return;
   ({
     info: dlgInfo, employes: viewEmployes, import: dlgImport, modeles: downloadModeles,
     journaux: dlgJournaux, utilisateurs: () => viewParametres(), parametres: () => viewParametres(),
@@ -368,9 +380,9 @@ async function viewSaisie() {
   $("#main").innerHTML = `
     <div class="view-head"><h2>Journal : ${esc(S.journal.nom)}</h2><span class="tag">${esc(S.journal.code)}</span><span class="sub">${MOIS[S.mois - 1]} ${y}</span>
       <span class="grow"></span>
-      <button class="btn rw" id="gen-sal">⚙ Générer les salaires du mois</button></div>
+      <button class="btn rw no-abs" id="gen-sal">⚙ Générer les salaires du mois</button></div>
     <div class="months" id="months">${MOIS.map((m, i) => `<button data-m="${i + 1}" class="${i + 1 === S.mois ? "active" : ""}">${m}</button>`).join("")}</div>
-    <div class="card rw">
+    <div class="card rw abs-ok">
       <form id="entry" class="entry" autocomplete="off">
         <label>Jour<input id="e-jour" type="number" min="1" max="31" required></label>
         <label>Compte<input id="e-compte" list="dl-emp" required placeholder="N° ou nom"></label>
@@ -425,7 +437,7 @@ function findEmp(v) {
 function showIntitule() {
   const e = findEmp($("#e-compte").value);
   $("#e-int").textContent = e ? e.nom + (e.poste ? " — " + e.poste : "") : "";
-  $("#e-hint").textContent = e && e.salaire_base > 0 ? `Salaire de base : ${fmt0(e.salaire_base)} (÷ 30 × jours)` : "";
+  $("#e-hint").textContent = e && e.salaire_base > 0 ? (isAbs() ? "Montant calculé automatiquement selon le nombre de jours" : `Salaire de base : ${fmt0(e.salaire_base)} (÷ 30 × jours)`) : "";
 }
 function autoFromJours() {
   const e = findEmp($("#e-compte").value); const j = num($("#e-jours").value);
@@ -475,7 +487,7 @@ function renderEntries() {
   $$("#e-grid tbody tr").forEach((tr) => tr.onclick = () => editEntry(tr.dataset.id));
 }
 function editEntry(id) {
-  if (!isManager()) return;
+  if (!canEdit()) return;
   const x = S.ecritures.find((r) => r.id === id); if (!x) return;
   S.edit = x; const e = empById(x.employe_id);
   $("#e-jour").value = +x.date.slice(8); $("#e-compte").value = e?.compte || ""; showIntitule();
@@ -486,7 +498,7 @@ function editEntry(id) {
   $$("#e-grid tr").forEach((t) => t.classList.toggle("sel", t.dataset.id === id));
 }
 async function saveEntry() {
-  if (!isManager()) return;
+  if (!canEdit()) return;
   const y = S.exercice, m = S.mois;
   const day = parseInt($("#e-jour").value, 10);
   if (!(day >= 1 && day <= lastDay(y, m))) return toast(`Jour invalide (1 à ${lastDay(y, m)})`, "err");
@@ -1143,6 +1155,7 @@ const ROLES = {
   admin: { nom: "Administrateur", desc: "Tout : sociétés, paramètres, utilisateurs, saisie, éditions." },
   comptable: { nom: "Comptable", desc: "Saisie, fiches employés, salaires, import Excel, éditions, accès des employés — pour une société ou toutes." },
   lecture: { nom: "Consultation", desc: "Lecture seule : fiches, journal, grand livre, balance, absences. Aucune modification." },
+  absences: { nom: "Absences", desc: "Uniquement la saisie des absences (journal Absences) et la Fiche des absences. Pas d'accès aux autres journaux (salaires, avances…), au grand livre, à la balance ni aux fiches employés." },
   employe: { nom: "Employé", desc: "Voit uniquement son propre relevé (accès créé depuis la fiche employé)." }
 };
 const roleName = (r) => ROLES[r]?.nom || r;
@@ -1171,7 +1184,7 @@ async function viewParametres(tab = "users") {
       <td class="actions">${m.user_id === S.user.id ? '<span class="tag">vous</span>' : '<button class="btn sm" data-a="role">Rôle / société</button><button class="btn sm" data-a="pw">Mot de passe</button><button class="btn sm danger" data-a="del">Retirer</button>'}</td></tr>`).join("")}
     </tbody></table></div>`;
   const socOpts = (sel) => `<option value="">Toutes les sociétés</option>${S.societes.map((x) => `<option value="${x.id}" ${x.id === sel ? "selected" : ""}>${esc(x.code)} — ${esc(x.nom)}</option>`).join("")}`;
-  const roleOpts = (sel) => ["comptable", "lecture", "admin"].map((r) => `<option value="${r}" ${r === sel ? "selected" : ""}>${ROLES[r].nom}</option>`).join("");
+  const roleOpts = (sel) => ["comptable", "absences", "lecture", "admin"].map((r) => `<option value="${r}" ${r === sel ? "selected" : ""}>${ROLES[r].nom}</option>`).join("");
   const bindRole = (bg) => { const f = () => { const r = $("#u-role", bg).value; $("#u-soc", bg).disabled = r === "admin"; $("#u-desc", bg).textContent = ROLES[r].desc; }; $("#u-role", bg).onchange = f; f(); };
   $("#u-add").onclick = () => modal({
     title: "Ajouter un utilisateur",

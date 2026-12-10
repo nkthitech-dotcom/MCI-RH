@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Gestion RH">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="style.css?v=11">
 </head>
 <body>
 
@@ -47,16 +47,16 @@
     <button class="tb-btn menu-btn" data-act="sidebar" aria-label="Menu">☰</button>
     <div class="tb-brand"><span class="logo-mark sm">RH</span><span>Gestion des employés</span></div>
     <button class="tb-btn" data-act="ouvrir" title="Choisir une société">📂 Ouvrir</button>
-    <button class="tb-btn rw" data-act="info">ℹ️ Information</button>
-    <button class="tb-btn" data-act="employes">👥 Employés</button>
+    <button class="tb-btn rw no-abs" data-act="info">ℹ️ Information</button>
+    <button class="tb-btn no-abs" data-act="employes">👥 Employés</button>
     <label class="tb-ex">Exercice <select id="exercice"></select></label>
     <div class="tb-menu">
       <button class="tb-btn" data-menu="outils">🛠 Outils ▾</button>
       <div class="menu" id="menu-outils">
-        <button data-act="import" class="rw">Importer depuis Excel…</button>
+        <button data-act="import" class="rw no-abs">Importer depuis Excel…</button>
         <button data-act="modeles">Télécharger les modèles Excel</button>
         <button data-act="installer" class="pwa-menu">📲 Installer l'application…</button>
-        <button data-act="journaux" class="rw">Gérer les journaux…</button>
+        <button data-act="journaux" class="rw no-abs">Gérer les journaux…</button>
         <button data-act="parametres" class="admin-only">Paramètres (utilisateurs & rôles)…</button>
       </div>
     </div>
@@ -75,11 +75,11 @@
       <div class="side-sec">
         <h4>Édition</h4>
         <ul class="nav">
-          <li><button data-act="v-journal">📄 Journal</button></li>
-          <li><button data-act="v-gl">📒 Grand livre</button></li>
-          <li><button data-act="v-balance">⚖️ Balance</button></li>
+          <li class="no-abs"><button data-act="v-journal">📄 Journal</button></li>
+          <li class="no-abs"><button data-act="v-gl">📒 Grand livre</button></li>
+          <li class="no-abs"><button data-act="v-balance">⚖️ Balance</button></li>
           <li><button data-act="v-abs">🗓 Fiche des absences</button></li>
-          <li><button data-act="employes">👥 Fiches employés</button></li>
+          <li class="no-abs"><button data-act="employes">👥 Fiches employés</button></li>
         </ul>
       </div>
       <div class="side-sec calc">
@@ -119,6 +119,6 @@
 <script src="lib/supabase.js"></script>
 <script src="lib/xlsx.full.min.js"></script>
 <script src="config.js"></script>
-<script src="app.js?v=10"></script>
+<script src="app.js?v=11"></script>
 </body>
 </html>

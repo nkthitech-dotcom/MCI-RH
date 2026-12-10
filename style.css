@@ -271,6 +271,8 @@ table.nosep tbody tr:not(.tot):not(.sub) td{border-top-style:none!important;bord
   .p-foot-text{font-size:8pt;color:#333}
 }
 
+/* rôle Absences : seulement le journal Absences et la fiche des absences */
+body.role-abs .no-abs{display:none!important}
 /* rôle Consultation : lecture seule */
 body.ro .rw{display:none!important}
 body.ro #e-grid tbody tr{cursor:default}

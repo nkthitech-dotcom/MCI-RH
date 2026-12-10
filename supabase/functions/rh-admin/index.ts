@@ -43,7 +43,7 @@ Deno.serve(async (req) => {
     if (action === "create_comptable") {
       if (me.role !== "admin") return json({ error: "Réservé à l'administrateur" }, 403);
       const { email, password, nom, societe_id, role } = body;
-      const r = ["admin", "comptable", "lecture"].includes(role) ? role : "comptable";
+      const r = ["admin", "comptable", "lecture", "absences"].includes(role) ? role : "comptable";
       if (!email || !password || String(password).length < 6) return json({ error: "Email et mot de passe (6+) requis" }, 400);
       if (String(email).toLowerCase() === String(u.user.email || "").toLowerCase())
         return json({ error: "C'est votre propre email : choisissez l'email de la nouvelle personne." }, 400);
