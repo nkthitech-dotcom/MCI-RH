@@ -1,0 +1,46 @@
+plugins { id 'com.android.application' }
+
+def vc = (System.getenv("VERSION_CODE") ?: "1").toInteger()
+
+android {
+    namespace 'mr.nkthitech.rh'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "mr.nkthitech.rh"
+        minSdk 21
+        targetSdk 34
+        versionCode vc
+        versionName "1.0." + vc
+    }
+
+    signingConfigs {
+        release {
+            storeFile file(System.getenv("KS_FILE") ?: "release.jks")
+            storePassword System.getenv("KS_PASS")
+            keyAlias "rh"
+            keyPassword System.getenv("KS_PASS")
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.12.0'
+}
