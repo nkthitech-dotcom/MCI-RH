@@ -1052,6 +1052,8 @@ async function viewParametres(tab = "users") {
     buttons: [{ label: "Annuler" }, { label: "Ajouter", cls: "primary", onClick: async (bg) => {
       const email = $("#u-email", bg).value.trim(), pw = $("#u-pw", bg).value, role = $("#u-role", bg).value;
       if (!email || pw.length < 6) { toast("Email et mot de passe (6 caractères min.) requis", "err"); return false; }
+      if (email.toLowerCase() === (S.user.email || "").toLowerCase()) { toast("C'est votre propre email : saisissez celui de la nouvelle personne.", "err"); return false; }
+      if (data.some((x) => (x.identifiant || "").toLowerCase() === email.toLowerCase())) { toast("Cet email a déjà un accès : utilisez « Rôle / société » dans la liste.", "err"); return false; }
       await callAdmin({ action: "create_comptable", nom: $("#u-nom", bg).value.trim(), email, password: pw, role, societe_id: role === "admin" ? null : ($("#u-soc", bg).value || null) });
       viewParametres("users");
       const url = location.origin + location.pathname;

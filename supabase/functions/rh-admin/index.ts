@@ -45,6 +45,8 @@ Deno.serve(async (req) => {
       const { email, password, nom, societe_id, role } = body;
       const r = ["admin", "comptable", "lecture"].includes(role) ? role : "comptable";
       if (!email || !password || String(password).length < 6) return json({ error: "Email et mot de passe (6+) requis" }, 400);
+      if (String(email).toLowerCase() === String(u.user.email || "").toLowerCase())
+        return json({ error: "C'est votre propre email : choisissez l'email de la nouvelle personne." }, 400);
       let uid: string | null = null;
       const { data: cu, error: ce } = await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { app: "rh", nom } });
       if (ce) {
@@ -53,7 +55,9 @@ Deno.serve(async (req) => {
         if (!ex) return json({ error: ce.message }, 400);
         uid = ex.id;
       } else uid = cu.user.id;
-      const { error: ie } = await admin.from("rh_membres").upsert({ user_id: uid, role: r, societe_id: r === "admin" ? null : (societe_id || null), nom, identifiant: email, actif: true });
+      const { data: deja } = await admin.from("rh_membres").select("role").eq("user_id", uid).maybeSingle();
+      if (deja) return json({ error: "Cet email a déjà un accès ici. Pour changer son rôle, utilisez « Rôle / société » dans la liste." }, 400);
+      const { error: ie } = await admin.from("rh_membres").insert({ user_id: uid, role: r, societe_id: r === "admin" ? null : (societe_id || null), nom, identifiant: email, actif: true });
       if (ie) return json({ error: ie.message }, 400);
       return json({ ok: true });
     }
