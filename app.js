@@ -35,6 +35,19 @@ const isAdmin = () => S.membre && S.membre.role === "admin";
 const empById = (id) => S.employes.find((e) => e.id === id);
 const jById = (id) => S.journaux.find((j) => j.id === id);
 
+const IN_APP = typeof window.AndroidApp !== "undefined";
+function saveWorkbook(wb, name) {
+  if (IN_APP) {
+    const b64 = XLSX.write(wb, { bookType: "xlsx", type: "base64" });
+    window.AndroidApp.saveFile(name, b64, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  } else XLSX.writeFile(wb, name);
+}
+async function copyText(txt) {
+  if (IN_APP) return window.AndroidApp.copy(txt);
+  try { await navigator.clipboard.writeText(txt); }
+  catch (_) { const t = document.createElement("textarea"); t.value = txt; document.body.appendChild(t); t.select(); document.execCommand("copy"); t.remove(); }
+  toast("Copié", "ok");
+}
 function toast(msg, type = "") {
   const t = document.createElement("div");
   t.className = "toast " + type; t.textContent = msg;
@@ -195,7 +208,7 @@ async function loadEmployes() {
 function renderJList() {
   $("#jlist").innerHTML = S.journaux.map((j) =>
     `<li><button data-j="${j.id}" class="${S.view === "saisie" && S.journal?.id === j.id ? "active" : ""}"><span class="jcode">${esc(j.code)}</span>${esc(j.nom)}</button></li>`).join("");
-  $$("#jlist button").forEach((b) => b.onclick = () => { S.journal = jById(b.dataset.j); viewSaisie(); });
+  $$("#jlist button").forEach((b) => b.onclick = () => { document.body.classList.remove("side-open"); S.journal = jById(b.dataset.j); viewSaisie(); });
 }
 
 let currentView = null;
@@ -207,8 +220,11 @@ document.addEventListener("click", (e) => {
   const m = e.target.closest("[data-menu]");
   $$(".menu").forEach((x) => { if (!m || x.id !== "menu-" + m.dataset.menu) x.classList.remove("open"); });
   if (m) { $("#menu-" + m.dataset.menu).classList.toggle("open"); return; }
-  const a = e.target.closest("[data-act]"); if (!a) return;
+  const a = e.target.closest("[data-act]");
+  if (!a) { if (document.body.classList.contains("side-open") && !e.target.closest(".side")) document.body.classList.remove("side-open"); return; }
   const act = a.dataset.act;
+  if (act === "sidebar") return document.body.classList.toggle("side-open");
+  document.body.classList.remove("side-open");
   if (act === "logout") return logout();
   if (act === "ouvrir") return dlgOuvrir();
   if (!S.soc) return dlgOuvrir();
@@ -619,7 +635,7 @@ function showCreds(id, pw) {
   const txt = `Accès à votre relevé ${S.soc.code}\nAdresse : ${url}\nIdentifiant : ${id}\nMot de passe : ${pw}`;
   modal({ title: "Identifiants à remettre à l'employé",
     body: `<pre style="background:#f3f5f9;padding:12px;border-radius:6px;white-space:pre-wrap;margin:0">${esc(txt)}</pre>`,
-    buttons: [{ label: "Copier", onClick: async () => { await navigator.clipboard.writeText(txt); toast("Copié", "ok"); return false; } }, { label: "OK", cls: "primary" }] });
+    buttons: [{ label: "Copier", onClick: async () => { await copyText(txt); return false; } }, { label: "OK", cls: "primary" }] });
 }
 
 /* ---------- filtres d'édition communs ---------- */
@@ -879,7 +895,7 @@ function printDoc(title, sub, body, soc = S.soc) {
     ${body}
     ${soc.cachet ? `<div class="p-cachet"><img src="${soc.cachet}" alt=""></div>` : ""}
     <div class="p-foot">${soc.pied_page ? `<img src="${soc.pied_page}" alt="">` : ""}</div>`;
-  setTimeout(() => window.print(), 150);
+  setTimeout(() => IN_APP ? window.AndroidApp.print(title) : window.print(), 250);
 }
 
 /* ---------- Excel ---------- */
@@ -887,14 +903,14 @@ function exportXlsx(name, sheet, aoa) {
   const ws = XLSX.utils.aoa_to_sheet(aoa);
   ws["!cols"] = aoa[0].map((_, i) => ({ wch: Math.min(40, Math.max(10, ...aoa.slice(0, 200).map((r) => String(r[i] ?? "").length + 2))) }));
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, sheet.slice(0, 31));
-  XLSX.writeFile(wb, name);
+  saveWorkbook(wb, name);
 }
 function downloadModeles() {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Compte", "Nom", "Poste", "Téléphone", "Salaire de base", "Date d'embauche"], ["11896", "MOHAMED ABDELLAHI SEGHAYER", "Mécanicien", "", 6000, "2025-03-01"]]), "Employés");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Date", "Journal", "Compte", "Pièce", "Libellé", "Jours", "Débit", "Crédit"], ["2026-12-05", "SAL", "11896", "SALAIRE", "27 JOURS", 27, 5400, ""], ["2026-12-10", "AV", "11896", "AVANCE", "SALAIRE", "", "", 3000]]), "Écritures");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Compte", "Intitulé du compte", "Solde Débit", "Solde Crédit"], ["10011", "MAOULOUD ALIOUNE AHMED", 14000, ""], ["1019", "Cheikh El Wely OULD EDDE", "", 19840]]), "Balance d'ouverture");
-  XLSX.writeFile(wb, "Modeles_import_employes.xlsx");
+  saveWorkbook(wb, "Modeles_import_employes.xlsx");
 }
 const norm = (s) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 function readSheet(file) {
@@ -1059,7 +1075,7 @@ async function viewParametres(tab = "users") {
       const url = location.origin + location.pathname;
       const txt = `Accès Gestion des employés\nAdresse : ${url}\nEmail : ${email}\nMot de passe : ${pw}\nRôle : ${roleName(role)}`;
       modal({ title: "Utilisateur ajouté", body: `<pre style="background:#f3f5f9;padding:12px;border-radius:6px;white-space:pre-wrap;margin:0">${esc(txt)}</pre>`,
-        buttons: [{ label: "Copier", onClick: async () => { await navigator.clipboard.writeText(txt); toast("Copié", "ok"); return false; } }, { label: "OK", cls: "primary" }] });
+        buttons: [{ label: "Copier", onClick: async () => { await copyText(txt); return false; } }, { label: "OK", cls: "primary" }] });
     } }]
   });
   $$("#p-body tbody tr[data-id]").forEach((tr) => $$("button", tr).forEach((b) => b.onclick = async () => {
@@ -1164,5 +1180,6 @@ async function empLoad() {
 }
 
 /* démarrage */
+if (IN_APP) { document.body.classList.add("in-app"); }
 sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_OUT") show("login"); });
 boot();

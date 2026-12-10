@@ -21,3 +21,9 @@ salaires de base, jours travaillés, avances, absences, soldes.
 - Données : tables `rh_*` du projet Supabase partagé, protégées par des règles d'accès (RLS).
 - Création des accès employés : fonction serveur `rh-admin` (dossier `supabase/functions`).
 - Schéma : `supabase/schema.sql`.
+
+## Application Android (APK)
+- Téléchargement : https://github.com/nkthitech-dotcom/MCI-RH/releases/latest/download/GestionEmployes.apk (lien aussi sur la page de connexion).
+- Compilée automatiquement par GitHub Actions (`.github/workflows/android.yml`) à chaque modification du dossier `android/`.
+- L'APK ouvre l'application en ligne : toute modification du site est visible dans l'APK sans réinstaller.
+- Dans l'APK : choix de fichiers (import Excel, logo), export Excel (Téléchargements + partage), impression / PDF, bouton retour, page hors connexion.
