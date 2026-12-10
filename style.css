@@ -212,3 +212,7 @@ table.grid tfoot td{font-weight:700;background:#eef2f8;border-top:2px solid var(
   .p-foot img{max-height:16mm;max-width:100%}
   .p-foot-text{font-size:8pt;color:#333}
 }
+
+/* rôle Consultation : lecture seule */
+body.ro .rw{display:none!important}
+body.ro #e-grid tbody tr{cursor:default}

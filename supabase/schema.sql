@@ -5,3 +5,4 @@
 -- (mci_handle_new_user, handle_new_user).
 -- Migration rh_salaires_automatiques : rh_societes.salaire_auto / salaire_auto_debut, rh_ecritures.auto,
 -- table rh_salaires_generes, fonction rh_sync_salaires(soc, emp), trigger rh_emp_salaire sur rh_employes.
+-- Migration rh_role_consultation : rôle 'lecture', rh_membres.actif, fonction rh_can_read(soc) pour les lectures.

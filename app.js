@@ -126,6 +126,12 @@ async function boot() {
     await sb.auth.signOut();
     return;
   }
+  if (m.actif === false) {
+    show("login");
+    $("#lg-msg").textContent = "Ce compte est désactivé. Contactez l'administrateur.";
+    await sb.auth.signOut();
+    return;
+  }
   S.membre = m;
   if (m.role === "employe") return bootEmploye();
   return bootManager();
@@ -137,8 +143,9 @@ function show(id) { ["login", "app", "emp"].forEach((s) => $("#" + s).classList.
    ================================================================= */
 async function bootManager() {
   show("app");
-  $("#tb-user").textContent = (S.membre.nom || S.user.email) + (isAdmin() ? " · Admin" : " · Comptable");
+  $("#tb-user").textContent = (S.membre.nom || S.user.email) + " · " + roleName(S.membre.role);
   $$(".admin-only").forEach((b) => b.classList.toggle("hidden", !isAdmin()));
+  document.body.classList.toggle("ro", !isManager());
   const ex = $("#exercice"); const y0 = new Date().getFullYear();
   ex.innerHTML = "";
   for (let y = y0 + 1; y >= 2022; y--) ex.insertAdjacentHTML("beforeend", `<option ${y === S.exercice ? "selected" : ""}>${y}</option>`);
@@ -205,7 +212,7 @@ document.addEventListener("click", (e) => {
   if (!S.soc) return dlgOuvrir();
   ({
     info: dlgInfo, employes: viewEmployes, import: dlgImport, modeles: downloadModeles,
-    journaux: dlgJournaux, utilisateurs: viewUtilisateurs,
+    journaux: dlgJournaux, utilisateurs: () => viewParametres(), parametres: () => viewParametres(),
     "v-journal": viewJournal, "v-gl": () => viewGL(), "v-balance": viewBalance, "v-abs": viewAbsences
   })[act]?.();
 });
@@ -342,9 +349,9 @@ async function viewSaisie() {
   $("#main").innerHTML = `
     <div class="view-head"><h2>Journal : ${esc(S.journal.nom)}</h2><span class="tag">${esc(S.journal.code)}</span><span class="sub">${MOIS[S.mois - 1]} ${y}</span>
       <span class="grow"></span>
-      <button class="btn" id="gen-sal">⚙ Générer les salaires du mois</button></div>
+      <button class="btn rw" id="gen-sal">⚙ Générer les salaires du mois</button></div>
     <div class="months" id="months">${MOIS.map((m, i) => `<button data-m="${i + 1}" class="${i + 1 === S.mois ? "active" : ""}">${m}</button>`).join("")}</div>
-    <div class="card">
+    <div class="card rw">
       <form id="entry" class="entry" autocomplete="off">
         <label>Jour<input id="e-jour" type="number" min="1" max="31" required></label>
         <label>Compte<input id="e-compte" list="dl-emp" required placeholder="N° ou nom"></label>
@@ -449,6 +456,7 @@ function renderEntries() {
   $$("#e-grid tbody tr").forEach((tr) => tr.onclick = () => editEntry(tr.dataset.id));
 }
 function editEntry(id) {
+  if (!isManager()) return;
   const x = S.ecritures.find((r) => r.id === id); if (!x) return;
   S.edit = x; const e = empById(x.employe_id);
   $("#e-jour").value = +x.date.slice(8); $("#e-compte").value = e?.compte || ""; showIntitule();
@@ -459,6 +467,7 @@ function editEntry(id) {
   $$("#e-grid tr").forEach((t) => t.classList.toggle("sel", t.dataset.id === id));
 }
 async function saveEntry() {
+  if (!isManager()) return;
   const y = S.exercice, m = S.mois;
   const day = parseInt($("#e-jour").value, 10);
   if (!(day >= 1 && day <= lastDay(y, m))) return toast(`Jour invalide (1 à ${lastDay(y, m)})`, "err");
@@ -514,8 +523,8 @@ async function viewEmployes() {
       <label class="inline"><input type="checkbox" id="emp-inact"> Afficher les inactifs</label>
       <input id="emp-q" placeholder="Rechercher…">
       <button class="btn" id="emp-xls">Exporter Excel</button>
-      <button class="btn" id="emp-imp">Importer Excel</button>
-      <button class="btn primary" id="emp-add">+ Nouvel employé</button></div>
+      <button class="btn rw" id="emp-imp">Importer Excel</button>
+      <button class="btn primary rw" id="emp-add">+ Nouvel employé</button></div>
     <div class="grid-wrap tall" id="emp-grid"><div class="empty">Chargement…</div></div>`;
   const y = S.exercice;
   const { data: bal, error } = await sb.rpc("rh_balance", { soc: S.soc.id, d1: iso(y, 1, 1), d2: iso(y, 12, 31), journaux: null });
@@ -529,7 +538,7 @@ async function viewEmployes() {
       ${list.map((e) => { const s = sold[e.id] || 0; return `<tr data-id="${e.id}"><td>${esc(e.compte)}</td><td>${esc(e.nom)} ${e.actif ? "" : '<span class="tag off">inactif</span>'}</td><td>${esc(e.poste)}</td><td>${esc(e.telephone)}</td>
         <td class="num">${fmt(+e.salaire_base)}</td><td class="num ${s < 0 ? "neg" : ""}">${fmt(s)}</td>
         <td>${e.user_id ? `<span class="tag ok">${esc(e.identifiant)}</span>` : '<span class="tag">aucun</span>'}</td>
-        <td class="actions"><button class="btn sm" data-a="gl">Relevé</button><button class="btn sm" data-a="acc">Accès</button><button class="btn sm" data-a="edit">Modifier</button></td></tr>`; }).join("")}
+        <td class="actions"><button class="btn sm" data-a="gl">Relevé</button><button class="btn sm rw" data-a="acc">Accès</button><button class="btn sm rw" data-a="edit">Modifier</button></td></tr>`; }).join("")}
       </tbody></table>`;
     $$("#emp-grid tbody tr").forEach((tr) => $$("button", tr).forEach((b) => b.onclick = () => {
       const e = empById(tr.dataset.id);
@@ -994,37 +1003,89 @@ async function importBalance({ head, data }, date, journalId, create) {
   return `${rows.length} solde(s) de départ importé(s)${skip ? `, ${skip} compte(s) ignoré(s)` : ""}`;
 }
 
-/* ---------- UTILISATEURS (admin) ---------- */
-async function viewUtilisateurs() {
-  if (!isAdmin()) return;
-  setView("users", viewUtilisateurs);
+/* ---------- PARAMÈTRES : utilisateurs & rôles (admin) ---------- */
+const ROLES = {
+  admin: { nom: "Administrateur", desc: "Tout : sociétés, paramètres, utilisateurs, saisie, éditions." },
+  comptable: { nom: "Comptable", desc: "Saisie, fiches employés, salaires, import Excel, éditions, accès des employés — pour une société ou toutes." },
+  lecture: { nom: "Consultation", desc: "Lecture seule : fiches, journal, grand livre, balance, absences. Aucune modification." },
+  employe: { nom: "Employé", desc: "Voit uniquement son propre relevé (accès créé depuis la fiche employé)." }
+};
+const roleName = (r) => ROLES[r]?.nom || r;
+async function viewParametres(tab = "users") {
+  if (!isAdmin()) return toast("Réservé à l'administrateur", "err");
+  setView("param", () => viewParametres(tab));
+  $("#main").innerHTML = `<div class="view-head"><h2>⚙️ Paramètres</h2><span class="grow"></span>
+      <button class="btn" data-pact="info">ℹ️ Information société</button><button class="btn" data-pact="journaux">📚 Journaux</button></div>
+    <div class="months" style="max-width:520px">
+      <button data-tab="users" class="${tab === "users" ? "active" : ""}">👤 Utilisateurs & rôles</button>
+      <button data-tab="emps" class="${tab === "emps" ? "active" : ""}">🔑 Accès employés</button></div>
+    <div id="p-body"><div class="empty">Chargement…</div></div>`;
+  $$("[data-tab]").forEach((b) => b.onclick = () => viewParametres(b.dataset.tab));
+  $("[data-pact=info]").onclick = dlgInfo; $("[data-pact=journaux]").onclick = dlgJournaux;
+  if (tab === "emps") return paramEmployes();
   const { data, error } = await sb.from("rh_membres").select("*").neq("role", "employe").order("created_at");
   if (error) return fail(error);
-  const socName = (id) => id ? (S.societes.find((s) => s.id === id)?.code || "?") : "Toutes";
-  $("#main").innerHTML = `<div class="view-head"><h2>Utilisateurs (comptables & administrateurs)</h2><span class="grow"></span><button class="btn primary" id="u-add">+ Ajouter</button></div>
-    <div class="grid-wrap tall"><table class="grid"><thead><tr><th>Nom</th><th>Email</th><th>Rôle</th><th>Société</th><th></th></tr></thead><tbody>
-    ${data.map((m) => `<tr data-id="${m.user_id}"><td>${esc(m.nom)}</td><td>${esc(m.identifiant)}</td><td>${m.role === "admin" ? "Administrateur" : "Comptable"}</td><td>${esc(socName(m.societe_id))}</td>
-      <td class="actions">${m.user_id === S.user.id ? '<span class="tag">vous</span>' : '<button class="btn sm" data-a="pw">Mot de passe</button><button class="btn sm danger" data-a="del">Retirer</button>'}</td></tr>`).join("")}
-    </tbody></table></div>
-    <p class="hint" style="margin-top:8px">Les accès des employés se gèrent depuis « Fiches employés » › Accès.</p>`;
+  const socName = (id) => id ? (S.societes.find((x) => x.id === id)?.code || "?") : "Toutes";
+  $("#p-body").innerHTML = `
+    <div class="card" style="margin-bottom:10px"><b>Rôles</b>
+      <table class="grid" style="margin-top:6px"><tbody>${Object.values(ROLES).map((r) => `<tr><td style="width:150px"><b>${r.nom}</b></td><td>${r.desc}</td></tr>`).join("")}</tbody></table></div>
+    <div class="view-head"><h2 style="font-size:16px">Utilisateurs</h2><span class="sub">${data.length} utilisateur(s)</span><span class="grow"></span><button class="btn primary" id="u-add">+ Ajouter un utilisateur</button></div>
+    <div class="grid-wrap"><table class="grid"><thead><tr><th>Nom</th><th>Email (identifiant)</th><th>Rôle</th><th>Société</th><th>État</th><th></th></tr></thead><tbody>
+    ${data.map((m) => `<tr data-id="${m.user_id}"><td>${esc(m.nom)}</td><td>${esc(m.identifiant)}</td><td><b>${esc(roleName(m.role))}</b></td><td>${esc(m.role === "admin" ? "Toutes" : socName(m.societe_id))}</td>
+      <td>${m.actif === false ? '<span class="tag off">désactivé</span>' : '<span class="tag ok">actif</span>'}</td>
+      <td class="actions">${m.user_id === S.user.id ? '<span class="tag">vous</span>' : '<button class="btn sm" data-a="role">Rôle / société</button><button class="btn sm" data-a="pw">Mot de passe</button><button class="btn sm danger" data-a="del">Retirer</button>'}</td></tr>`).join("")}
+    </tbody></table></div>`;
+  const socOpts = (sel) => `<option value="">Toutes les sociétés</option>${S.societes.map((x) => `<option value="${x.id}" ${x.id === sel ? "selected" : ""}>${esc(x.code)} — ${esc(x.nom)}</option>`).join("")}`;
+  const roleOpts = (sel) => ["comptable", "lecture", "admin"].map((r) => `<option value="${r}" ${r === sel ? "selected" : ""}>${ROLES[r].nom}</option>`).join("");
+  const bindRole = (bg) => { const f = () => { const r = $("#u-role", bg).value; $("#u-soc", bg).disabled = r === "admin"; $("#u-desc", bg).textContent = ROLES[r].desc; }; $("#u-role", bg).onchange = f; f(); };
   $("#u-add").onclick = () => modal({
     title: "Ajouter un utilisateur",
     body: `<div class="form2"><label>Nom<input id="u-nom"></label><label>Email<input id="u-email" type="email"></label>
       <label>Mot de passe<input id="u-pw" value="${genPass()}"></label>
-      <label>Rôle<select id="u-role"><option value="comptable">Comptable</option><option value="admin">Administrateur</option></select></label>
-      <label class="full">Société<select id="u-soc"><option value="">Toutes les sociétés</option>${S.societes.map((s) => `<option value="${s.id}">${esc(s.code)} — ${esc(s.nom)}</option>`).join("")}</select></label></div>
+      <label>Rôle<select id="u-role">${roleOpts("comptable")}</select></label>
+      <label class="full">Société<select id="u-soc">${socOpts(S.soc?.id)}</select></label></div>
+      <p class="hint" id="u-desc"></p>
       <p class="hint">Si l'email a déjà un compte (autre application), il reçoit simplement l'accès ici et garde son mot de passe actuel.</p>`,
+    onOpen: bindRole,
     buttons: [{ label: "Annuler" }, { label: "Ajouter", cls: "primary", onClick: async (bg) => {
-      await callAdmin({ action: "create_comptable", nom: $("#u-nom", bg).value.trim(), email: $("#u-email", bg).value.trim(), password: $("#u-pw", bg).value, role: $("#u-role", bg).value, societe_id: $("#u-soc", bg).value || null });
-      toast("Utilisateur ajouté", "ok"); viewUtilisateurs();
+      const email = $("#u-email", bg).value.trim(), pw = $("#u-pw", bg).value, role = $("#u-role", bg).value;
+      if (!email || pw.length < 6) { toast("Email et mot de passe (6 caractères min.) requis", "err"); return false; }
+      await callAdmin({ action: "create_comptable", nom: $("#u-nom", bg).value.trim(), email, password: pw, role, societe_id: role === "admin" ? null : ($("#u-soc", bg).value || null) });
+      viewParametres("users");
+      const url = location.origin + location.pathname;
+      const txt = `Accès Gestion des employés\nAdresse : ${url}\nEmail : ${email}\nMot de passe : ${pw}\nRôle : ${roleName(role)}`;
+      modal({ title: "Utilisateur ajouté", body: `<pre style="background:#f3f5f9;padding:12px;border-radius:6px;white-space:pre-wrap;margin:0">${esc(txt)}</pre>`,
+        buttons: [{ label: "Copier", onClick: async () => { await navigator.clipboard.writeText(txt); toast("Copié", "ok"); return false; } }, { label: "OK", cls: "primary" }] });
     } }]
   });
-  $$("#main tbody tr").forEach((tr) => $$("button", tr).forEach((b) => b.onclick = async () => {
-    const id = tr.dataset.id;
-    if (b.dataset.a === "del") { if (!(await confirmBox("Retirer l'accès de cet utilisateur à la gestion des employés ?", "Retirer"))) return; try { await callAdmin({ action: "delete_access", user_id: id }); toast("Accès retiré", "ok"); viewUtilisateurs(); } catch (e) { fail(e); } }
-    if (b.dataset.a === "pw") modal({ title: "Nouveau mot de passe", body: `<label>Mot de passe<input id="p-pw" value="${genPass()}"></label>`,
+  $$("#p-body tbody tr[data-id]").forEach((tr) => $$("button", tr).forEach((b) => b.onclick = async () => {
+    const id = tr.dataset.id; const m = data.find((x) => x.user_id === id);
+    if (b.dataset.a === "role") modal({
+      title: `Rôle — ${m.nom || m.identifiant}`,
+      body: `<div class="form2"><label>Nom<input id="u-nom" value="${esc(m.nom)}"></label><label>Rôle<select id="u-role">${roleOpts(m.role)}</select></label>
+        <label class="full">Société<select id="u-soc">${socOpts(m.societe_id)}</select></label>
+        <label class="inline full"><input type="checkbox" id="u-actif" ${m.actif === false ? "" : "checked"}> Compte actif (décocher pour bloquer l'accès sans le supprimer)</label></div>
+        <p class="hint" id="u-desc"></p>`,
+      onOpen: bindRole,
+      buttons: [{ label: "Annuler" }, { label: "Enregistrer", cls: "primary", onClick: async (bg) => {
+        const role = $("#u-role", bg).value;
+        const { error } = await sb.from("rh_membres").update({ nom: $("#u-nom", bg).value.trim() || null, role, societe_id: role === "admin" ? null : ($("#u-soc", bg).value || null), actif: $("#u-actif", bg).checked }).eq("user_id", id);
+        if (error) throw error; toast("Rôle enregistré", "ok"); viewParametres("users");
+      } }]
+    });
+    if (b.dataset.a === "del") { if (!(await confirmBox("Retirer l'accès de cet utilisateur à la gestion des employés ?", "Retirer"))) return; try { await callAdmin({ action: "delete_access", user_id: id }); toast("Accès retiré", "ok"); viewParametres("users"); } catch (e) { fail(e); } }
+    if (b.dataset.a === "pw") modal({ title: "Nouveau mot de passe", body: `<label>Mot de passe<input id="p-pw" value="${genPass()}"></label><p class="hint">Attention : si ce compte sert aussi dans vos autres applications, le mot de passe y change aussi.</p>`,
       buttons: [{ label: "Annuler" }, { label: "Enregistrer", cls: "primary", onClick: async (bg) => { await callAdmin({ action: "reset_password", user_id: id, password: $("#p-pw", bg).value }); toast("Mot de passe changé", "ok"); } }] });
   }));
+}
+function paramEmployes() {
+  const list = S.employes.filter((e) => e.user_id);
+  $("#p-body").innerHTML = `<div class="view-head"><span class="sub">${list.length} employé(s) de ${esc(S.soc.code)} avec un accès à leur relevé. Pour en créer un : Fiches employés › Accès.</span><span class="grow"></span><button class="btn" id="pe-go">👥 Fiches employés</button></div>
+    <div class="grid-wrap"><table class="grid"><thead><tr><th>Compte</th><th>Nom</th><th>Identifiant</th><th></th></tr></thead><tbody>
+    ${list.map((e) => `<tr data-id="${e.id}"><td>${esc(e.compte)}</td><td>${esc(e.nom)}</td><td><b>${esc(e.identifiant)}</b></td><td class="actions"><button class="btn sm">Gérer l'accès</button></td></tr>`).join("") || `<tr><td colspan="4" class="empty">Aucun accès employé.</td></tr>`}
+    </tbody></table></div>`;
+  $("#pe-go").onclick = viewEmployes;
+  $$("#p-body tbody tr[data-id] button").forEach((b) => b.onclick = () => dlgAcces(empById(b.closest("tr").dataset.id)));
 }
 
 /* ---------- calculatrice ---------- */

@@ -19,7 +19,7 @@ Deno.serve(async (req) => {
     const { data: u, error: ue } = await admin.auth.getUser(token);
     if (ue || !u?.user) return json({ error: "Non connecté" }, 401);
     const { data: me } = await admin.from("rh_membres").select("*").eq("user_id", u.user.id).maybeSingle();
-    if (!me || me.role === "employe") return json({ error: "Accès refusé" }, 403);
+    if (!me || me.actif === false || !["admin", "comptable"].includes(me.role)) return json({ error: "Accès refusé" }, 403);
     const canSoc = (soc: string) => me.role === "admin" || !me.societe_id || me.societe_id === soc;
 
     const body = await req.json();
@@ -43,7 +43,7 @@ Deno.serve(async (req) => {
     if (action === "create_comptable") {
       if (me.role !== "admin") return json({ error: "Réservé à l'administrateur" }, 403);
       const { email, password, nom, societe_id, role } = body;
-      const r = role === "admin" ? "admin" : "comptable";
+      const r = ["admin", "comptable", "lecture"].includes(role) ? role : "comptable";
       if (!email || !password || String(password).length < 6) return json({ error: "Email et mot de passe (6+) requis" }, 400);
       let uid: string | null = null;
       const { data: cu, error: ce } = await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { app: "rh", nom } });
@@ -53,7 +53,7 @@ Deno.serve(async (req) => {
         if (!ex) return json({ error: ce.message }, 400);
         uid = ex.id;
       } else uid = cu.user.id;
-      const { error: ie } = await admin.from("rh_membres").upsert({ user_id: uid, role: r, societe_id: r === "admin" ? null : (societe_id || null), nom, identifiant: email });
+      const { error: ie } = await admin.from("rh_membres").upsert({ user_id: uid, role: r, societe_id: r === "admin" ? null : (societe_id || null), nom, identifiant: email, actif: true });
       if (ie) return json({ error: ie.message }, 400);
       return json({ ok: true });
     }

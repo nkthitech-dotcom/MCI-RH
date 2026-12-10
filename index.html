@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gestion des employés – Salaires & avances</title>
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 
@@ -35,18 +35,19 @@
   <header class="toolbar">
     <div class="tb-brand"><span class="logo-mark sm">RH</span><span>Gestion des employés</span></div>
     <button class="tb-btn" data-act="ouvrir" title="Choisir une société">📂 Ouvrir</button>
-    <button class="tb-btn" data-act="info">ℹ️ Information</button>
+    <button class="tb-btn rw" data-act="info">ℹ️ Information</button>
     <button class="tb-btn" data-act="employes">👥 Employés</button>
     <label class="tb-ex">Exercice <select id="exercice"></select></label>
     <div class="tb-menu">
       <button class="tb-btn" data-menu="outils">🛠 Outils ▾</button>
       <div class="menu" id="menu-outils">
-        <button data-act="import">Importer depuis Excel…</button>
+        <button data-act="import" class="rw">Importer depuis Excel…</button>
         <button data-act="modeles">Télécharger les modèles Excel</button>
-        <button data-act="journaux">Gérer les journaux…</button>
-        <button data-act="utilisateurs" class="admin-only">Utilisateurs & accès…</button>
+        <button data-act="journaux" class="rw">Gérer les journaux…</button>
+        <button data-act="parametres" class="admin-only">Paramètres (utilisateurs & rôles)…</button>
       </div>
     </div>
+    <button class="tb-btn admin-only" data-act="parametres">⚙️ Paramètres</button>
     <div class="tb-spacer"></div>
     <span id="tb-user" class="tb-user"></span>
     <button class="tb-btn" data-act="logout">⏻ Quitter</button>
@@ -104,6 +105,6 @@
 <script src="lib/supabase.js"></script>
 <script src="lib/xlsx.full.min.js"></script>
 <script src="config.js"></script>
-<script src="app.js?v=3"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>
