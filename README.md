@@ -27,3 +27,7 @@ salaires de base, jours travaillés, avances, absences, soldes.
 - Compilée automatiquement par GitHub Actions (`.github/workflows/android.yml`) à chaque modification du dossier `android/`.
 - L'APK ouvre l'application en ligne : toute modification du site est visible dans l'APK sans réinstaller.
 - Dans l'APK : choix de fichiers (import Excel, logo), export Excel (Téléchargements + partage), impression / PDF, bouton retour, page hors connexion.
+
+## Application web installable
+- Depuis le site, bouton **📲 Installer l'application** (page de connexion, menu Outils, espace employé) : Chrome, Edge, Samsung Internet (Android, Windows, Mac) ; sur iPhone, Safari › Partager › « Sur l'écran d'accueil ».
+- Fichiers : `manifest.webmanifest`, `sw.js` (réseau d'abord, cache en secours — les données Supabase ne sont jamais mises en cache), `icons/`.

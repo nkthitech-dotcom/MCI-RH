@@ -176,7 +176,9 @@ table.grid tfoot td{font-weight:700;background:#eef2f8;border-top:2px solid var(
 .menu-btn{display:none;font-size:20px;padding:4px 10px}
 .apk-link{display:block;text-align:center;padding:10px;border:1px dashed var(--line);border-radius:8px;color:var(--navy);text-decoration:none;font-weight:600}
 .apk-link:hover{background:var(--navy-3)}
-body.in-app .apk-link{display:none}
+body.in-app .apk-link,body.standalone .apk-link,body.in-app .pwa-menu,body.standalone .pwa-menu{display:none!important}
+.pwa-login{background:var(--navy);color:#fff;border:0;cursor:pointer;width:100%}
+.pwa-login:hover{background:var(--navy-2)}
 .report{overflow-x:auto}
 @media (max-width:900px){
   .menu-btn{display:inline-block}

@@ -4,7 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gestion des employés – Salaires & avances</title>
-<link rel="stylesheet" href="style.css?v=9">
+<meta name="description" content="Salaires, avances, absences, grand livre et balance des employés.">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1f3a68">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Gestion RH">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 
@@ -27,6 +36,7 @@
     <button class="btn primary block" type="submit">Se connecter</button>
     <p id="lg-msg" class="msg"></p>
     <p class="hint">Employés : utilisez l'identifiant remis par la comptabilité.</p>
+    <button type="button" class="apk-link pwa-install pwa-login hidden" id="pwa-install">📲 Installer l'application</button>
     <a class="apk-link" href="https://github.com/nkthitech-dotcom/MCI-RH/releases/latest/download/GestionEmployes.apk">📱 Télécharger l'application Android</a>
   </form>
 </section>
@@ -45,6 +55,7 @@
       <div class="menu" id="menu-outils">
         <button data-act="import" class="rw">Importer depuis Excel…</button>
         <button data-act="modeles">Télécharger les modèles Excel</button>
+        <button data-act="installer" class="pwa-menu">📲 Installer l'application…</button>
         <button data-act="journaux" class="rw">Gérer les journaux…</button>
         <button data-act="parametres" class="admin-only">Paramètres (utilisateurs & rôles)…</button>
       </div>
@@ -93,6 +104,7 @@
   <header class="emp-head">
     <div class="emp-soc" id="emp-soc"></div>
     <div class="emp-actions">
+      <button class="btn ghost sm pwa-install hidden" id="emp-install">📲 Installer</button>
       <button class="btn ghost sm" id="emp-pw">Mot de passe</button>
       <button class="btn ghost sm" id="emp-out">Quitter</button>
     </div>
@@ -107,6 +119,6 @@
 <script src="lib/supabase.js"></script>
 <script src="lib/xlsx.full.min.js"></script>
 <script src="config.js"></script>
-<script src="app.js?v=9"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>

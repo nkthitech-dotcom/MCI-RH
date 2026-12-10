@@ -227,6 +227,7 @@ document.addEventListener("click", (e) => {
   document.body.classList.remove("side-open");
   if (act === "logout") return logout();
   if (act === "ouvrir") return dlgOuvrir();
+  if (act === "installer") return installApp();
   if (!S.soc) return dlgOuvrir();
   ({
     info: dlgInfo, employes: viewEmployes, import: dlgImport, modeles: downloadModeles,
@@ -1295,7 +1296,36 @@ async function empLoad() {
   $("#p-print").onclick = () => printDoc("Relevé de compte employé", `Compte ${esc(e.compte)} — ${esc(e.nom)} — du ${dfr(d1)} au ${dfr(d2)}`, table.replace(/class="grid"/, ""), S.empSoc);
 }
 
+/* ---------- application web installable (PWA) ---------- */
+let installEvt = null;
+const isStandalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+function showInstall(on) { $$(".pwa-install").forEach((b) => b.classList.toggle("hidden", !on)); }
+if (!IN_APP && "serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch((e) => console.warn("SW", e));
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvt = e; if (!IN_APP && !isStandalone()) showInstall(true); });
+window.addEventListener("appinstalled", () => { installEvt = null; showInstall(false); toast("Application installée : retrouvez l'icône RH sur votre écran", "ok"); });
+async function installApp() {
+  if (installEvt) {
+    installEvt.prompt();
+    const r = await installEvt.userChoice; installEvt = null;
+    if (r.outcome === "accepted") showInstall(false);
+    return;
+  }
+  if (isStandalone() || IN_APP) return toast("L'application est déjà installée", "ok");
+  if (isIOS) return modal({ title: "Installer sur iPhone / iPad",
+    body: `<ol style="margin:0;padding-left:20px;line-height:1.9"><li>Ouvrez cette page dans <b>Safari</b>.</li>
+      <li>Touchez le bouton <b>Partager</b> (le carré avec une flèche vers le haut).</li>
+      <li>Choisissez <b>« Sur l'écran d'accueil »</b>, puis <b>Ajouter</b>.</li></ol>`, buttons: [{ label: "OK", cls: "primary" }] });
+  modal({ title: "Installer l'application",
+    body: `<p style="margin:0 0 8px">Ouvrez le menu du navigateur (<b>⋮</b> ou <b>…</b> en haut à droite) et choisissez <b>« Installer l'application »</b> ou <b>« Ajouter à l'écran d'accueil »</b>.</p>
+      <p class="hint" style="margin:0">Fonctionne avec Chrome, Edge et Samsung Internet (Android, Windows, Mac) et Safari (iPhone).</p>`, buttons: [{ label: "OK", cls: "primary" }] });
+}
+$("#pwa-install").onclick = installApp;
+$("#emp-install").onclick = installApp;
+
 /* démarrage */
 if (IN_APP) { document.body.classList.add("in-app"); }
+if (isStandalone()) { document.body.classList.add("standalone"); }
+else if (isIOS && !IN_APP) showInstall(true);
 sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_OUT") show("login"); });
 boot();
