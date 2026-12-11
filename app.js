@@ -34,7 +34,7 @@ const isManager = () => S.membre && (S.membre.role === "admin" || S.membre.role 
 const isAdmin = () => S.membre && S.membre.role === "admin";
 const isAbs = () => S.membre && S.membre.role === "absences";
 const canEdit = () => isManager() || (isAbs() && (S.journal?.code || "").toUpperCase() === "ABS");
-const ABS_ACTIONS = ["v-abs", "modeles"];
+const ABS_ACTIONS = ["v-abs", "modeles", "absence"];
 const empById = (id) => S.employes.find((e) => e.id === id);
 const jById = (id) => S.journaux.find((j) => j.id === id);
 
@@ -244,7 +244,7 @@ document.addEventListener("click", (e) => {
   ({
     info: dlgInfo, employes: viewEmployes, import: dlgImport, modeles: downloadModeles,
     journaux: dlgJournaux, utilisateurs: () => viewParametres(), parametres: () => viewParametres(),
-    "v-journal": viewJournal, "v-gl": () => viewGL(), "v-balance": () => viewBalance(), "v-abs": viewAbsences
+    "v-journal": viewJournal, "v-gl": () => viewGL(), "v-balance": () => viewBalance(), "v-abs": viewAbsences, absence: () => dlgAbsence()
   })[act]?.();
 });
 
@@ -555,6 +555,8 @@ async function viewEmployes() {
       <input id="emp-q" placeholder="Rechercher…">
       <button class="btn" id="emp-xls">Exporter Excel</button>
       <button class="btn rw" id="emp-imp">Importer Excel</button>
+      ${isAdmin() ? '<button class="btn danger" id="emp-delall">🗑 Supprimer tous les employés</button>' : ""}
+      <button class="btn rw" id="emp-abs">🗓 + Absence</button>
       <button class="btn primary rw" id="emp-add">+ Nouvel employé</button></div>
     <div class="grid-wrap tall" id="emp-grid"><div class="empty">Chargement…</div></div>`;
   const y = S.exercice;
@@ -569,17 +571,20 @@ async function viewEmployes() {
       ${list.map((e) => { const s = sold[e.id] || 0; return `<tr data-id="${e.id}"><td>${esc(e.compte)}</td><td>${esc(e.nom)} ${e.actif ? "" : '<span class="tag off">inactif</span>'}</td><td>${esc(e.poste)}</td><td>${esc(e.telephone)}</td>
         <td class="num">${fmt(+e.salaire_base)}</td><td class="num ${s < 0 ? "neg" : ""}">${fmt(s)}</td>
         <td>${e.user_id ? `<span class="tag ok">${esc(e.identifiant)}</span>` : '<span class="tag">aucun</span>'}</td>
-        <td class="actions"><button class="btn sm" data-a="gl">Relevé</button><button class="btn sm rw" data-a="acc">Accès</button><button class="btn sm rw" data-a="edit">Modifier</button></td></tr>`; }).join("")}
+        <td class="actions"><button class="btn sm rw" data-a="abs">Absence</button><button class="btn sm" data-a="gl">Relevé</button><button class="btn sm rw" data-a="acc">Accès</button><button class="btn sm rw" data-a="edit">Modifier</button></td></tr>`; }).join("")}
       </tbody></table>`;
     $$("#emp-grid tbody tr").forEach((tr) => $$("button", tr).forEach((b) => b.onclick = () => {
       const e = empById(tr.dataset.id);
       if (b.dataset.a === "edit") dlgEmploye(e, viewEmployes);
       if (b.dataset.a === "acc") dlgAcces(e);
       if (b.dataset.a === "gl") viewGL({ cpt: e.compte, run: true });
+      if (b.dataset.a === "abs") dlgAbsence(e);
     }));
   };
   $("#emp-q").oninput = render; $("#emp-inact").onchange = render;
   $("#emp-add").onclick = () => dlgEmploye(null, viewEmployes);
+  $("#emp-abs").onclick = () => dlgAbsence();
+  if ($("#emp-delall")) $("#emp-delall").onclick = dlgSupprimerTous;
   $("#emp-imp").onclick = () => dlgImport("employes");
   $("#emp-xls").onclick = () => exportXlsx(`${S.soc.code}_employes.xlsx`, "Employés",
     [["Compte", "Nom", "Poste", "Téléphone", "Pièce d'identité", "Date d'embauche", "Salaire de base", "Actif", "Identifiant", `Solde 31/12/${y}`],
@@ -649,6 +654,92 @@ function showCreds(id, pw) {
   modal({ title: "Identifiants à remettre à l'employé",
     body: `<pre style="background:#f3f5f9;padding:12px;border-radius:6px;white-space:pre-wrap;margin:0">${esc(txt)}</pre>`,
     buttons: [{ label: "Copier", onClick: async () => { await copyText(txt); return false; } }, { label: "OK", cls: "primary" }] });
+}
+
+/* ---------- Supprimer tous les employés (administrateur) ---------- */
+async function dlgSupprimerTous() {
+  if (!isAdmin()) return toast("Réservé à l'administrateur", "err");
+  const { count: nEcr, error } = await sb.from("rh_ecritures").select("id", { count: "exact", head: true }).eq("societe_id", S.soc.id);
+  if (error) return fail(error);
+  const nEmp = S.employes.length, nAcc = S.employes.filter((e) => e.user_id).length;
+  if (!nEmp) return toast("Aucun employé dans cette société", "err");
+  modal({ title: `Supprimer tous les employés — ${S.soc.code}`,
+    body: `<p style="margin:0;color:var(--bad);font-weight:600">⚠ Action définitive : rien ne pourra être récupéré.</p>
+      <p style="margin:0">La société <b>${esc(S.soc.code)} — ${esc(S.soc.nom)}</b> contient <b>${nEmp}</b> employé(s)${nAcc ? `, dont ${nAcc} avec un accès à leur relevé` : ""}, et <b>${nEcr || 0}</b> écriture(s).</p>
+      <label class="inline"><input type="checkbox" id="d-ecr"> Supprimer aussi toutes leurs écritures (salaires, avances, absences, reports…)</label>
+      <p class="hint" style="margin:0">Sans cette case, seuls les employés <b>sans</b> écriture sont supprimés ; les autres sont gardés.</p>
+      <p style="margin:0">Conseil : <button type="button" class="link" id="d-xls">exportez d'abord les employés en Excel</button>.</p>
+      <label>Pour confirmer, tapez le code de la société : <b>${esc(S.soc.code)}</b><input id="d-code" autocomplete="off"></label>`,
+    onOpen: (bg) => { $("#d-xls", bg).onclick = () => exportXlsx(`${S.soc.code}_employes_sauvegarde.xlsx`, "Employés",
+      [["Compte", "Nom", "Poste", "Téléphone", "Pièce d'identité", "Date d'embauche", "Salaire de base", "Actif"],
+        ...S.employes.map((e) => [e.compte, e.nom, e.poste, e.telephone, e.piece_identite, e.date_embauche, +e.salaire_base, e.actif ? "Oui" : "Non"])]); },
+    buttons: [{ label: "Annuler" }, { label: "Supprimer définitivement", cls: "danger", onClick: async (bg) => {
+      if ($("#d-code", bg).value.trim().toUpperCase() !== S.soc.code.toUpperCase()) { toast(`Tapez « ${S.soc.code} » pour confirmer`, "err"); return false; }
+      const r = await callAdmin({ action: "delete_all_employees", societe_id: S.soc.id, with_entries: $("#d-ecr", bg).checked });
+      await loadEmployes(); viewEmployes();
+      toast(`${r.employes} employé(s) supprimé(s)${r.ecritures ? `, ${r.ecritures} écriture(s) supprimée(s)` : ""}${r.gardes ? ` — ${r.gardes} gardé(s) car ils ont des écritures` : ""}`, "ok");
+    } }] });
+}
+
+/* ---------- Ajouter une absence (fenêtre rapide) ---------- */
+const MOTIFS_ABS = ["ABSENCE NON JUSTIFIÉE", "ABSENCE JUSTIFIÉE", "MALADIE", "CONGÉ SANS SOLDE", "RETARD", "AUTRE"];
+function dlgAbsence(pre) {
+  if (!isManager() && !isAbs()) return;
+  const jAbs = S.journaux.find((j) => (j.code || "").toUpperCase() === "ABS");
+  if (!jAbs) return toast("Pas de journal « ABS » dans cette société : créez-le dans Outils › Gérer les journaux.", "err");
+  const t = new Date();
+  const defDate = S.exercice === t.getFullYear() ? iso(t.getFullYear(), t.getMonth() + 1, t.getDate()) : iso(S.exercice, S.mois, 1);
+  const calc = (bg) => {
+    const e = S.employes.find((x) => x.compte === $("#a-cpt", bg).value.trim());
+    const j = num($("#a-jours", bg).value), ret = $("#a-ret", bg).checked, mt = $("#a-mt", bg), h = $("#a-hint", bg);
+    mt.disabled = !ret;
+    if (!ret) { mt.value = ""; h.textContent = "Absence notée sans retenue sur le salaire"; return; }
+    if (e && +e.salaire_base > 0 && j > 0) { mt.value = r2(e.salaire_base / 30 * j); h.textContent = isAbs() ? "Calculé selon le nombre de jours" : `${fmt0(e.salaire_base)} ÷ 30 × ${String(j).replace(".", ",")} j`; }
+    else h.textContent = e ? "Pas de salaire de base : saisissez le montant" : "";
+  };
+  const save = async (bg) => {
+    const e = S.employes.find((x) => x.compte === $("#a-cpt", bg).value.trim());
+    if (!e) { toast("Choisissez l'employé (numéro de compte ou bouton liste)", "err"); return false; }
+    const date = $("#a-date", bg).value, jours = num($("#a-jours", bg).value);
+    if (!date) { toast("Date obligatoire", "err"); return false; }
+    if (!(jours > 0)) { toast("Nombre de jours invalide", "err"); return false; }
+    const ret = $("#a-ret", bg).checked, mt = ret ? r2(num($("#a-mt", bg).value)) : 0;
+    const prec = $("#a-lib", bg).value.trim().toUpperCase();
+    const libelle = `${$("#a-motif", bg).value}${prec ? " - " + prec : ""} (${String(jours).replace(".", ",")} J)`.slice(0, 200);
+    const { error } = await sb.from("rh_ecritures").insert({ societe_id: S.soc.id, journal_id: jAbs.id, employe_id: e.id, date,
+      piece: "ABSENCE", libelle, jours, debit: 0, credit: mt });
+    if (error) { fail(error); return false; }
+    toast(`Absence enregistrée : ${e.nom} — ${String(jours).replace(".", ",")} jour(s)${mt ? " — " + fmt0(mt) : ""}`, "ok");
+    if (S.view === "saisie" && S.journal?.id === jAbs.id) loadEntries();
+    return true;
+  };
+  modal({ title: "Ajouter une absence", cls: "sc",
+    body: `<div class="sc-grid">
+      <label>Employé</label>${cptField("a-cpt", pre?.compte || "")}
+      <label>Date</label><div class="sc-line"><input type="date" id="a-date" class="sc-in" value="${defDate}">
+        <label style="margin-left:10px">Nombre de jours</label><input type="number" id="a-jours" class="sc-in" value="1" min="0.5" step="0.5" style="width:80px"></div>
+      <label>Motif</label><div class="sc-line"><select id="a-motif" class="sc-in">${MOTIFS_ABS.map((m) => `<option>${m}</option>`).join("")}</select>
+        <input id="a-lib" class="sc-in" placeholder="Précision (facultatif)" style="flex:1;min-width:140px"></div>
+      <label class="inline"><input type="checkbox" id="a-ret" checked> Retenue</label>
+      <div class="sc-line"><input type="number" id="a-mt" class="sc-in" step="0.01" min="0" style="width:140px"> <span>${esc(S.soc.devise || "")}</span><span class="hint" id="a-hint"></span></div>
+    </div>`,
+    onOpen: (bg) => {
+      bindCpt(bg, "a-cpt"); enterGo(bg);
+      $("#a-cpt", bg).addEventListener("input", () => calc(bg));
+      $("#a-cpt", bg).addEventListener("focus", () => calc(bg));
+      $("#a-jours", bg).addEventListener("input", () => calc(bg));
+      $("#a-ret", bg).onchange = () => calc(bg);
+      calc(bg);
+      if (pre) setTimeout(() => { $("#a-jours", bg).focus(); $("#a-jours", bg).select(); }, 50);
+    },
+    buttons: [
+      { label: "✖ Fermer", cls: "sc-btn left" },
+      { label: "Enregistrer + autre", cls: "sc-btn", onClick: async (bg) => {
+        if (await save(bg)) { $("#a-cpt", bg).value = ""; $("#a-cpt-nom", bg).textContent = ""; $("#a-jours", bg).value = 1; $("#a-lib", bg).value = ""; calc(bg); $("#a-cpt", bg).focus(); }
+        return false;
+      } },
+      { label: "✔ Enregistrer", cls: "sc-btn sc-go", onClick: async (bg) => (await save(bg)) ? undefined : false }]
+  });
 }
 
 /* ---------- filtres d'édition communs ---------- */
@@ -949,7 +1040,8 @@ function viewAbsences() {
   setView("absences", viewAbsences);
   const y = S.exercice;
   const abs = S.journaux.find((j) => j.code === "ABS");
-  $("#main").innerHTML = `<div class="view-head"><h2>Fiche des absences</h2><span class="sub">Nombre d'absences, jours et montant total par employé</span></div>
+  $("#main").innerHTML = `<div class="view-head"><h2>Fiche des absences</h2><span class="sub">Nombre d'absences, jours et montant total par employé</span><span class="grow"></span>
+      <button class="btn primary rw" id="abs-add">🗓 + Ajouter une absence</button></div>
     <div class="card"><div class="row">
       <label>Du<input type="date" id="f-d1" value="${iso(y, 1, 1)}"></label>
       <label>Au<input type="date" id="f-d2" value="${iso(y, 12, 31)}"></label>
@@ -965,6 +1057,7 @@ function viewAbsences() {
       ${abs ? "" : `<p class="hint">Aucun journal « ABS » : cochez le journal où vous saisissez les absences.</p>`}</div>
     <div id="out" style="margin-top:12px"></div>`;
   $("#f-go").onclick = runAbsences;
+  $("#abs-add").onclick = () => dlgAbsence();
   $("#f-cpt").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); runAbsences(); } });
 }
 async function runAbsences() {

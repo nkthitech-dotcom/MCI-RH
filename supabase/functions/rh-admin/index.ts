@@ -89,6 +89,38 @@ Deno.serve(async (req) => {
       return json({ ok: true });
     }
 
+    if (action === "delete_all_employees") {
+      if (me.role !== "admin") return json({ error: "Réservé à l'administrateur" }, 403);
+      const { societe_id, with_entries } = body;
+      if (!societe_id) return json({ error: "Société manquante" }, 400);
+      const { data: emps, error: ee } = await admin.from("rh_employes").select("id, user_id").eq("societe_id", societe_id);
+      if (ee) return json({ error: ee.message }, 400);
+      let ecritures = 0;
+      const garder = new Set<string>();
+      if (with_entries) {
+        const { count, error } = await admin.from("rh_ecritures").delete({ count: "exact" }).eq("societe_id", societe_id);
+        if (error) return json({ error: error.message }, 400);
+        ecritures = count || 0;
+      } else {
+        for (let from = 0; ; from += 1000) {
+          const { data, error } = await admin.from("rh_ecritures").select("employe_id").eq("societe_id", societe_id).range(from, from + 999);
+          if (error) return json({ error: error.message }, 400);
+          data.forEach((r) => garder.add(r.employe_id));
+          if (data.length < 1000) break;
+        }
+      }
+      const del = (emps || []).filter((e) => !garder.has(e.id));
+      for (const e of del) if (e.user_id) await admin.auth.admin.deleteUser(e.user_id);
+      let employes = 0;
+      for (let i = 0; i < del.length; i += 200) {
+        const ids = del.slice(i, i + 200).map((e) => e.id);
+        const { count, error } = await admin.from("rh_employes").delete({ count: "exact" }).in("id", ids);
+        if (error) return json({ error: error.message }, 400);
+        employes += count || 0;
+      }
+      return json({ ok: true, employes, ecritures, gardes: (emps || []).length - employes });
+    }
+
     return json({ error: "Action inconnue" }, 400);
   } catch (e) {
     return json({ error: String(e?.message || e) }, 500);
