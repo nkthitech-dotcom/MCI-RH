@@ -38,3 +38,24 @@ salaires de base, jours travaillés, avances, absences, soldes.
 - Sans installation : https://github.com/nkthitech-dotcom/MCI-RH/releases/download/windows/GestionEmployes-Portable.exe
 - Compilée par GitHub Actions (`.github/workflows/windows.yml`, Electron, dossier `desktop/`) à chaque modification de `desktop/`.
 - Ouvre l'application en ligne : les mises à jour du site apparaissent sans réinstaller. Windows 10 / 11, 64 bits.
+
+## Contenu du code source
+| Dossier / fichier | Rôle |
+|---|---|
+| `index.html`, `style.css`, `app.js` | L'application web (toutes les pages : tableau de bord, saisie, éditions, paramètres, espace employé) |
+| `config.js` | Adresse et clé publique de la base Supabase |
+| `lib/` | Bibliothèques Supabase et Excel (SheetJS) |
+| `manifest.webmanifest`, `sw.js`, `icons/` | Application installable depuis le navigateur |
+| `telecharger.html` | Page de téléchargement des 4 versions + QR code |
+| `supabase/migrations/` | Scripts SQL de la base, dans l'ordre ; `supabase/schema.sql` les regroupe |
+| `supabase/functions/rh-admin/` | Fonction serveur : création des accès, mots de passe, suppression des employés |
+| `android/` | Projet Android (APK) |
+| `desktop/` | Projet Windows (Electron, .exe) |
+| `.github/workflows/` | Compilation automatique de l'APK et de l'exe sur GitHub |
+
+## Réinstaller sur un autre compte
+1. **Supabase** : créer un projet, exécuter `supabase/schema.sql` dans l'éditeur SQL (les deux premières fonctions concernent les applications MCI/BAT du projet partagé : les retirer si elles n'existent pas), puis remplacer `VOTRE_EMAIL_ADMIN` par l'email du premier administrateur (créé au préalable dans Authentication).
+2. **Fonction serveur** : déployer `supabase/functions/rh-admin` (`supabase functions deploy rh-admin`).
+3. **Configuration** : mettre l'adresse et la clé publique du projet dans `config.js` (et l'adresse du site dans `android/.../MainActivity.java` et `desktop/main.js` si l'hébergement change).
+4. **Hébergement** : publier le dossier sur GitHub Pages (Settings › Pages › branche `main`).
+5. **APK / exe** : se compilent seuls à chaque modification de `android/` ou `desktop/` (onglet Actions de GitHub).
