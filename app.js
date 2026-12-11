@@ -39,6 +39,7 @@ const empById = (id) => S.employes.find((e) => e.id === id);
 const jById = (id) => S.journaux.find((j) => j.id === id);
 
 const IN_APP = typeof window.AndroidApp !== "undefined";
+const IN_DESKTOP = /RHDesktop|Electron/.test(navigator.userAgent);
 function saveWorkbook(wb, name) {
   if (IN_APP) {
     const b64 = XLSX.write(wb, { bookType: "xlsx", type: "base64" });
@@ -1404,7 +1405,7 @@ async function empLoad() {
 
 /* ---------- application web installable (PWA) ---------- */
 let installEvt = null;
-const isStandalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const isStandalone = () => IN_DESKTOP || window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 function showInstall(on) { $$(".pwa-install").forEach((b) => b.classList.toggle("hidden", !on)); }
 if (!IN_APP && "serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch((e) => console.warn("SW", e));
@@ -1430,7 +1431,7 @@ $("#pwa-install").onclick = installApp;
 $("#emp-install").onclick = installApp;
 
 /* démarrage */
-if (IN_APP) { document.body.classList.add("in-app"); }
+if (IN_APP || IN_DESKTOP) { document.body.classList.add("in-app"); }
 if (isStandalone()) { document.body.classList.add("standalone"); }
 else if (isIOS && !IN_APP) showInstall(true);
 sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_OUT") show("login"); });

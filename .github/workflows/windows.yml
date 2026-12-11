@@ -1,0 +1,51 @@
+name: Application Windows
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "desktop/**"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Installer les dépendances
+        working-directory: desktop
+        run: |
+          npm version 1.0.${{ github.run_number }} --no-git-tag-version
+          npm install --no-audit --no-fund
+
+      - name: Compiler l'application Windows
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npx electron-builder --win --publish never
+
+      - name: Publier
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: windows
+          name: Application Windows
+          make_latest: false
+          files: |
+            desktop/dist/GestionEmployes-Setup.exe
+            desktop/dist/GestionEmployes-Portable.exe
+          body: |
+            Application Windows « Gestion des employés » (Windows 10 et 11, 64 bits).
+            - GestionEmployes-Setup.exe : installe l'application (raccourci sur le Bureau et dans le menu Démarrer).
+            - GestionEmployes-Portable.exe : s'ouvre directement, sans installation (clé USB, poste partagé).
+            Liens permanents :
+            https://github.com/nkthitech-dotcom/MCI-RH/releases/download/windows/GestionEmployes-Setup.exe
+            https://github.com/nkthitech-dotcom/MCI-RH/releases/download/windows/GestionEmployes-Portable.exe

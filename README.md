@@ -31,3 +31,9 @@ salaires de base, jours travaillés, avances, absences, soldes.
 ## Application web installable
 - Depuis le site, bouton **📲 Installer l'application** (page de connexion, menu Outils, espace employé) : Chrome, Edge, Samsung Internet (Android, Windows, Mac) ; sur iPhone, Safari › Partager › « Sur l'écran d'accueil ».
 - Fichiers : `manifest.webmanifest`, `sw.js` (réseau d'abord, cache en secours — les données Supabase ne sont jamais mises en cache), `icons/`.
+
+## Application Windows (.exe)
+- Installation : https://github.com/nkthitech-dotcom/MCI-RH/releases/download/windows/GestionEmployes-Setup.exe
+- Sans installation : https://github.com/nkthitech-dotcom/MCI-RH/releases/download/windows/GestionEmployes-Portable.exe
+- Compilée par GitHub Actions (`.github/workflows/windows.yml`, Electron, dossier `desktop/`) à chaque modification de `desktop/`.
+- Ouvre l'application en ligne : les mises à jour du site apparaissent sans réinstaller. Windows 10 / 11, 64 bits.
