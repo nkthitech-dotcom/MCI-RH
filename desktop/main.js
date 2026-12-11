@@ -9,13 +9,21 @@ const isAppUrl = (u) => String(u || "").toLowerCase().startsWith(APP_PREFIX);
 
 let win = null;
 
+// Le nom de l'application contient un accent (« Employés ») : Electron le met dans l'identifiant du navigateur
+// (User-Agent), que la base d'authentification refuse s'il n'est pas en ASCII. On le nettoie partout.
+const cleanUA = (ua) => String(ua || "").replace(/[^\x20-\x7E]/g, "e");
+app.userAgentFallback = cleanUA(app.userAgentFallback);
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on("second-instance", () => {
     if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
   });
-  app.whenReady().then(start);
+  app.whenReady().then(() => {
+    session.defaultSession.setUserAgent(cleanUA(session.defaultSession.getUserAgent()));
+    start();
+  });
 }
 
 function start() {
@@ -40,7 +48,7 @@ function start() {
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false }
   });
   win.once("ready-to-show", () => { win.maximize(); win.show(); });
-  win.webContents.setUserAgent(win.webContents.getUserAgent() + " RHDesktop/" + app.getVersion());
+  win.webContents.setUserAgent(cleanUA(win.webContents.getUserAgent()) + " RHDesktop/" + app.getVersion());
 
   // Liens extérieurs (mail, téléphone, autres sites, téléchargement APK…) : navigateur par défaut
   win.webContents.setWindowOpenHandler(({ url }) => {
