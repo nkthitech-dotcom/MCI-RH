@@ -201,7 +201,7 @@ async function openSociete(id) {
   }
   S.journal = S.journaux.find((j) => j.code === "SAL") || S.journaux[0] || null;
   renderJList();
-  viewSaisie();
+  viewDashboard();
 }
 async function syncSalaires() {
   const { data, error } = await sb.rpc("rh_sync_salaires", { soc: S.soc.id });
@@ -225,7 +225,7 @@ function renderJList() {
 
 let currentView = null;
 function refreshView() { currentView && currentView(); }
-function setView(name, fn) { S.view = name; currentView = fn; renderJList(); }
+function setView(name, fn) { S.view = name; currentView = fn; renderJList(); $(".dash-link")?.classList.toggle("active", name === "dash"); }
 
 /* actions de la barre */
 document.addEventListener("click", (e) => {
@@ -245,7 +245,7 @@ document.addEventListener("click", (e) => {
   ({
     info: dlgInfo, employes: viewEmployes, import: dlgImport, modeles: downloadModeles,
     journaux: dlgJournaux, utilisateurs: () => viewParametres(), parametres: () => viewParametres(),
-    "v-journal": viewJournal, "v-gl": () => viewGL(), "v-balance": () => viewBalance(), "v-abs": viewAbsences, absence: () => dlgAbsence()
+    "v-journal": viewJournal, "v-gl": () => viewGL(), "v-balance": () => viewBalance(), "v-abs": viewAbsences, absence: () => dlgAbsence(), dash: () => viewDashboard()
   })[act]?.();
 });
 
@@ -370,6 +370,141 @@ function dlgJournaux() {
       await loadJournaux(); renderJList(); refreshView(); toast("Journaux enregistrés", "ok");
     } }]
   });
+}
+
+/* ---------- TABLEAU DE BORD ---------- */
+const MOIS_C = ["Jan", "Fév", "Mar", "Avr", "Mai", "Juin", "Juil", "Août", "Sep", "Oct", "Nov", "Déc"];
+const kfmt = (n) => { const a = Math.abs(n); return a >= 1e6 ? (n / 1e6).toFixed(1).replace(".", ",") + " M" : a >= 1e4 ? Math.round(n / 1e3) + " k" : Math.round(n).toLocaleString("fr-FR").replace(/ /g, " "); };
+const nfmt = (n) => Math.round(n).toLocaleString("fr-FR").replace(/ /g, " ");
+function barPath(x, y0, w, h, r = 4) {
+  if (h <= 0) return "";
+  r = Math.min(r, h, w / 2); const y = y0 - h;
+  return `M${x},${y0}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y0}Z`;
+}
+/* histogramme mensuel : séries côte à côte, survol par mois */
+function monthChart({ data, series, sel, tip, W = 720, H = 230 }) {
+  const ml = 52, mr = 8, mt = 12, mb = 26, pw = W - ml - mr, ph = H - mt - mb, y0 = mt + ph;
+  const max = Math.max(1, ...data.flatMap((d) => series.map((s) => d[s.key])));
+  const step = Math.pow(10, Math.floor(Math.log10(max))); const nice = Math.ceil(max / step) * step;
+  const gw = pw / 12, n = series.length, bw = Math.min(W > 900 ? 24 : 16, (gw - 14 - (n - 1) * 2) / n);
+  let g = "";
+  for (let i = 0; i <= 4; i++) { const v = nice * i / 4, y = y0 - ph * i / 4;
+    g += `<line x1="${ml}" x2="${W - mr}" y1="${y}" y2="${y}" stroke="${i ? "#e6eaf1" : "#b8c2d3"}" stroke-width="1"/><text x="${ml - 8}" y="${y + 4}" text-anchor="end" class="ax">${kfmt(v)}</text>`; }
+  data.forEach((d, i) => {
+    const gx = ml + gw * i, bx = gx + (gw - (n * bw + (n - 1) * 2)) / 2;
+    if (sel === i + 1) g += `<rect x="${gx + 2}" y="${mt}" width="${gw - 4}" height="${ph}" rx="6" fill="#eef2f8"/>`;
+    series.forEach((s, k) => { const h = ph * d[s.key] / nice; g += `<path d="${barPath(bx + k * (bw + 2), y0, bw, h)}" fill="${s.color}"/>`; });
+    g += `<text x="${gx + gw / 2}" y="${H - 8}" text-anchor="middle" class="ax${sel === i + 1 ? " on" : ""}">${MOIS_C[i]}</text>`;
+    g += `<rect x="${gx}" y="${mt}" width="${gw}" height="${ph}" fill="transparent" data-tip="${esc(tip(d, i))}"/>`;
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" class="chart" role="img">${g}</svg>`;
+}
+function legend(series) { return `<div class="legend">${series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("")}</div>`; }
+function hbars(items, { color = "#2c4f8a", empty = "Aucune donnée", click } = {}) {
+  if (!items.length) return `<div class="empty">${empty}</div>`;
+  const max = Math.max(...items.map((x) => x.v), 1);
+  return `<div class="hbars">${items.map((x, i) => `<div class="hb${click ? " click" : ""}" data-i="${i}" data-tip="${esc(x.tip || "")}">
+    <div class="hb-l" title="${esc(x.label)}">${x.label}</div>
+    <div class="hb-t"><div class="hb-b" style="width:${Math.max(1.5, 100 * x.v / max)}%;background:${color}"></div></div>
+    <div class="hb-v">${x.vtxt}</div></div>`).join("")}</div>`;
+}
+async function viewDashboard(per) {
+  if (isAbs()) return viewSaisie();
+  setView("dash", () => viewDashboard(S.dashPer));
+  const y = S.exercice, t = new Date();
+  if (per === undefined) per = S.dashPer ?? (t.getFullYear() === y ? t.getMonth() + 1 : "all");
+  S.dashPer = per;
+  const mSel = per === "all" ? null : +per;
+  const d1 = mSel ? iso(y, mSel, 1) : iso(y, 1, 1), d2 = mSel ? iso(y, mSel, lastDay(y, mSel)) : iso(y, 12, 31);
+  const perLabel = mSel ? `${MOIS[mSel - 1]} ${y}` : `Exercice ${y}`;
+  $("#main").innerHTML = `<div class="dash">
+    <div class="view-head"><h2>📊 Tableau de bord</h2><span class="sub">${esc(S.soc.code)} — ${esc(S.soc.nom)}</span><span class="grow"></span>
+      <label class="inline">Période <select id="dsh-per"><option value="all">Exercice ${y} entier</option>${MOIS.map((m, i) => `<option value="${i + 1}" ${mSel === i + 1 ? "selected" : ""}>${m} ${y}</option>`).join("")}</select></label>
+      <button class="btn" id="dsh-ref" title="Actualiser">⟳</button></div>
+    <div id="dsh-body"><div class="empty">Calcul du tableau de bord…</div></div></div>
+    <div id="dsh-tip" class="dsh-tip hidden"></div>`;
+  $("#dsh-per").value = per === "all" ? "all" : String(mSel);
+  $("#dsh-per").onchange = (e) => viewDashboard(e.target.value === "all" ? "all" : +e.target.value);
+  $("#dsh-ref").onclick = () => viewDashboard(S.dashPer);
+
+  let rows, bal;
+  try {
+    [rows, bal] = await Promise.all([
+      fetchAll(() => sb.from("rh_ecritures").select("id,journal_id,employe_id,date,piece,libelle,jours,debit,credit,created_at").eq("societe_id", S.soc.id).gte("date", iso(y, 1, 1)).lte("date", iso(y, 12, 31)).order("date")),
+      sb.rpc("rh_balance", { soc: S.soc.id, d1: iso(y, 1, 1), d2, journaux: null }).then((r) => { if (r.error) throw r.error; return r.data; })
+    ]);
+  } catch (e) { $("#dsh-body").innerHTML = `<div class="empty">Impossible de charger les données.</div>`; return fail(e); }
+
+  const isAbsRow = (r) => (jById(r.journal_id)?.code || "").toUpperCase() === "ABS" || /^ABS/i.test(r.piece || "");
+  const inPer = rows.filter((r) => r.date >= d1 && r.date <= d2);
+  const debitP = inPer.filter((r) => !isAbsRow(r)).reduce((s, r) => s + +r.debit, 0);
+  const creditP = inPer.filter((r) => !isAbsRow(r)).reduce((s, r) => s + +r.credit, 0);
+  const absP = inPer.filter(isAbsRow);
+  const absJ = absP.reduce((s, r) => s + (r.jours != null ? +r.jours : 0), 0), absM = absP.reduce((s, r) => s + +r.debit + +r.credit, 0);
+  const actifs = S.employes.filter((e) => e.actif), masse = actifs.reduce((s, e) => s + +e.salaire_base, 0);
+  const soldes = bal.map((b) => ({ id: b.employe_id, compte: b.compte, nom: b.nom, s: +b.anterieur + +b.mvt_debit - +b.mvt_credit }));
+  const aPayer = soldes.filter((x) => x.s > 0.004), trop = soldes.filter((x) => x.s < -0.004);
+  const totPayer = aPayer.reduce((s, x) => s + x.s, 0), totTrop = trop.reduce((s, x) => s - x.s, 0);
+  const cur = esc(S.soc.devise || "MRU");
+
+  const months = MOIS.map((_, i) => ({ debit: 0, credit: 0, jours: 0, nb: 0, abs: 0 }));
+  rows.forEach((r) => { const m = months[+r.date.slice(5, 7) - 1];
+    if (isAbsRow(r)) { m.nb++; m.jours += r.jours != null ? +r.jours : 0; m.abs += +r.debit + +r.credit; }
+    else { m.debit += +r.debit; m.credit += +r.credit; } });
+  const S2 = [{ key: "debit", name: "Salaires et droits (débit)", color: "#257de0" }, { key: "credit", name: "Avances et versements (crédit)", color: "#f47230" }];
+
+  const byJ = {}; inPer.forEach((r) => { (byJ[r.journal_id] ||= { d: 0, c: 0, n: 0 }); byJ[r.journal_id].d += +r.debit; byJ[r.journal_id].c += +r.credit; byJ[r.journal_id].n++; });
+  const jItems = S.journaux.filter((j) => byJ[j.id]).map((j) => ({ label: esc(j.nom), v: byJ[j.id].d + byJ[j.id].c,
+    vtxt: kfmt(byJ[j.id].d + byJ[j.id].c), tip: `${j.nom} — ${byJ[j.id].n} écriture(s)\nDébit : ${fmt0(byJ[j.id].d)}\nCrédit : ${fmt0(byJ[j.id].c)}` })).sort((a, b) => b.v - a.v);
+  const top = aPayer.sort((a, b) => b.s - a.s).slice(0, 8);
+  const absEmp = {}; absP.forEach((r) => { (absEmp[r.employe_id] ||= { j: 0, n: 0, m: 0 }); absEmp[r.employe_id].j += r.jours != null ? +r.jours : 0; absEmp[r.employe_id].n++; absEmp[r.employe_id].m += +r.debit + +r.credit; });
+  const absTop = Object.entries(absEmp).map(([id, v]) => ({ e: empById(id), ...v })).filter((x) => x.e).sort((a, b) => b.j - a.j || b.n - a.n).slice(0, 6);
+  const last = [...rows].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 8);
+
+  const tile = (go, ico, label, val, sub, cls = "") => `<button class="tile ${cls}" data-go="${go}"><span class="t-ico">${ico}</span><span class="t-l">${label}</span><span class="t-v">${val}</span><span class="t-s">${sub}</span></button>`;
+  $("#dsh-body").innerHTML = `
+    <div class="tiles">
+      ${tile("employes", "👥", "Employés actifs", nfmt(actifs.length), `${S.employes.length - actifs.length} inactif(s) · ${S.employes.filter((e) => e.user_id).length} avec accès`)}
+      ${tile("employes", "💼", "Masse salariale mensuelle", `${nfmt(masse)} <small>${cur}</small>`, "Somme des salaires de base actifs")}
+      ${tile("v-journal", "⬆️", `Salaires et droits — ${perLabel}`, `${nfmt(debitP)} <small>${cur}</small>`, "Total des débits (hors absences)")}
+      ${tile("v-journal", "⬇️", `Avances et versements — ${perLabel}`, `${nfmt(creditP)} <small>${cur}</small>`, "Total des crédits (hors absences)")}
+      ${tile("v-balance", "💰", `Reste à payer au ${dfr(d2)}`, `${nfmt(totPayer)} <small>${cur}</small>`, `${aPayer.length} employé(s) · trop-perçu ${nfmt(totTrop)} (${trop.length})`, "main")}
+      ${tile("v-abs", "🗓", `Absences — ${perLabel}`, `${String(r2(absJ)).replace(".", ",")} <small>jour(s)</small>`, `${absP.length} absence(s) · retenues ${nfmt(absM)} ${cur}`)}
+    </div>
+    <div class="dgrid">
+      <section class="dcard wide"><div class="dc-h"><h3>Mouvements par mois — ${y}</h3>${legend(S2)}</div>
+        ${monthChart({ W: window.innerWidth < 700 ? 460 : 1100, H: window.innerWidth < 700 ? 240 : 250, data: months, series: S2, sel: mSel, tip: (d, i) => `${MOIS[i]} ${y}\nSalaires et droits : ${fmt0(d.debit)}\nAvances et versements : ${fmt0(d.credit)}\nÉcart : ${fmt0(d.debit - d.credit)}` })}
+        <details class="dc-tbl"><summary>Voir le tableau</summary><div class="grid-wrap" style="max-height:none"><table class="grid"><thead><tr><th>Mois</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Écart</th><th class="num">Jours d'absence</th></tr></thead><tbody>
+          ${months.map((d, i) => `<tr><td>${MOIS[i]}</td><td class="num">${fmt(d.debit)}</td><td class="num">${fmt(d.credit)}</td><td class="num">${fmt(d.debit - d.credit)}</td><td class="num">${d.jours ? String(r2(d.jours)).replace(".", ",") : ""}</td></tr>`).join("")}
+        </tbody></table></div></details></section>
+      <section class="dcard"><div class="dc-h"><h3>Reste à payer — les plus élevés</h3><span class="sub">au ${dfr(d2)}</span></div>
+        ${hbars(top.map((x) => ({ label: `<b>${esc(x.compte)}</b> ${esc(x.nom)}`, v: x.s, vtxt: nfmt(x.s), tip: `${x.compte} — ${x.nom}\nReste à payer : ${fmt0(x.s)} ${S.soc.devise || ""}\nCliquez pour le grand livre`, id: x.id })), { color: "#257de0", empty: "Aucun montant à payer", click: true })}</section>
+      <section class="dcard"><div class="dc-h"><h3>Jours d'absence par mois</h3><span class="sub">${y}</span></div>
+        ${monthChart({ W: window.innerWidth < 700 ? 460 : 540, H: 220, data: months, series: [{ key: "jours", name: "Jours", color: "#2c4f8a" }], sel: mSel, tip: (d, i) => `${MOIS[i]} ${y}\n${String(r2(d.jours)).replace(".", ",")} jour(s) — ${d.nb} absence(s)\nRetenues : ${fmt0(d.abs)}` })}</section>
+      <section class="dcard"><div class="dc-h"><h3>Employés les plus absents</h3><span class="sub">${perLabel}</span></div>
+        ${hbars(absTop.map((x) => ({ label: `<b>${esc(x.e.compte)}</b> ${esc(x.e.nom)}`, v: x.j || x.n, vtxt: `${String(r2(x.j)).replace(".", ",")} j`, tip: `${x.e.nom}\n${x.n} absence(s), ${String(r2(x.j)).replace(".", ",")} jour(s)\nRetenues : ${fmt0(x.m)}`, id: x.e.id })), { color: "#2c4f8a", empty: "Aucune absence sur la période", click: true })}</section>
+      <section class="dcard"><div class="dc-h"><h3>Montants par journal</h3><span class="sub">${perLabel}</span></div>
+        ${hbars(jItems, { color: "#2c4f8a", empty: "Aucun mouvement sur la période" })}</section>
+      <section class="dcard"><div class="dc-h"><h3>Dernières saisies</h3></div>
+        ${last.length ? `<table class="grid mini"><tbody>${last.map((r) => { const e = empById(r.employe_id); const v = +r.debit ? fmt0(+r.debit) : +r.credit ? "−" + fmt0(+r.credit) : (r.jours != null ? r.jours + " j" : "");
+          return `<tr><td>${dfr(r.date)}</td><td><span class="tag">${esc(jById(r.journal_id)?.code)}</span></td><td>${esc(e?.nom || "")}<br><small class="sub">${esc(r.piece || "")} ${esc(r.libelle || "")}</small></td><td class="num">${v}</td></tr>`; }).join("")}</tbody></table>` : `<div class="empty">Aucune saisie</div>`}</section>
+    </div>`;
+
+  // navigation depuis les tuiles et les barres
+  $$("#dsh-body [data-go]").forEach((b) => b.onclick = () => ({ employes: viewEmployes, "v-journal": viewJournal, "v-balance": () => viewBalance(), "v-abs": viewAbsences })[b.dataset.go]?.());
+  $$("#dsh-body .dcard").forEach((card, ci) => $$(".hb.click", card).forEach((el) => el.onclick = () => {
+    const list = ci === 1 ? top : absTop.map((x) => ({ id: x.e.id })); const it = list[+el.dataset.i]; const e = it && empById(it.id);
+    if (e) viewGL({ cpt: e.compte, run: true });
+  }));
+  // info-bulles
+  const tipEl = $("#dsh-tip");
+  $("#dsh-body").addEventListener("mousemove", (ev) => {
+    const tg = ev.target.closest("[data-tip]"); if (!tg || !tg.dataset.tip) return tipEl.classList.add("hidden");
+    tipEl.textContent = tg.dataset.tip; tipEl.classList.remove("hidden");
+    const x = Math.min(ev.clientX + 14, window.innerWidth - tipEl.offsetWidth - 8), y2 = ev.clientY + 16 + tipEl.offsetHeight > window.innerHeight ? ev.clientY - tipEl.offsetHeight - 10 : ev.clientY + 16;
+    tipEl.style.left = x + "px"; tipEl.style.top = y2 + "px";
+  });
+  $("#dsh-body").addEventListener("mouseleave", () => tipEl.classList.add("hidden"));
 }
 
 /* ---------- SAISIE ---------- */

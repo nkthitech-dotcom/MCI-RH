@@ -4,6 +4,7 @@ Application web (GitHub Pages + Supabase) inspirée de Simple Compta, pour suivr
 salaires de base, jours travaillés, avances, absences, soldes.
 
 ## Fonctions
+- **📊 Tableau de bord** (page d'accueil) : employés actifs, masse salariale, salaires et avances de la période, reste à payer, absences ; graphiques par mois, employés à payer, absences, montants par journal, dernières saisies.
 - **Plusieurs sociétés** (MCI, SONEB…) : bouton *Ouvrir*, chaque société a ses employés et ses journaux.
 - **Saisie** par journal et par mois (A Nouveaux, Salaires, Avances, Absences, Caisse, Banque, OD…).
   Saisir des *jours* calcule automatiquement salaire de base ÷ 30 × jours.
