@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Télécharger – Gestion des employés</title>
+<meta name="description" content="Gestion des employés : version en ligne, application installable, APK Android et application Windows.">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1f3a68">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<style>
+  :root{--navy:#1f3a68;--navy2:#2c4f8a;--gold:#c8932e;--ink:#1c2430;--muted:#5d6b7e;--line:#d6dde8;--bg:#f3f5f9}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;color:var(--ink);background:var(--bg)}
+  header{background:var(--navy);color:#fff;padding:28px 20px 70px;text-align:center}
+  .logo{width:64px;height:64px;border-radius:14px;background:#fff;color:var(--navy);font-weight:800;font-size:24px;display:grid;place-items:center;margin:0 auto 12px;box-shadow:inset 0 -6px 0 var(--gold)}
+  h1{margin:0;font-size:26px}
+  header p{margin:6px 0 0;opacity:.85}
+  main{max-width:980px;margin:-48px auto 30px;padding:0 14px}
+  .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px;display:flex;flex-direction:column;gap:10px;box-shadow:0 6px 18px rgba(20,40,80,.06)}
+  .card h2{margin:0;font-size:18px;display:flex;align-items:center;gap:10px}
+  .num{width:28px;height:28px;border-radius:50%;background:var(--navy);color:#fff;font-size:14px;display:grid;place-items:center;flex-shrink:0}
+  .card p{margin:0;color:var(--muted);font-size:14px;line-height:1.45}
+  .tag{display:inline-block;font-size:12px;background:#eef2f8;color:var(--navy);border-radius:10px;padding:2px 8px;margin-right:4px}
+  .btn{display:inline-block;text-align:center;padding:11px 16px;border-radius:8px;background:var(--navy);color:#fff;text-decoration:none;font-weight:600;border:0;font-size:15px;cursor:pointer}
+  .btn:hover{background:var(--navy2)}
+  .btn.light{background:#fff;color:var(--navy);border:1px solid var(--navy)}
+  .btn.light:hover{background:#eef2f8}
+  .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:auto}
+  .url{font-family:Consolas,monospace;font-size:12.5px;background:#f6f8fb;border:1px solid var(--line);border-radius:6px;padding:6px 8px;word-break:break-all;color:var(--ink)}
+  ol{margin:0;padding-left:20px;color:var(--muted);font-size:14px;line-height:1.6}
+  .qr{display:flex;gap:16px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:14px}
+  .qr img{width:150px;height:150px}
+  .qr p{margin:4px 0 0;color:var(--muted);font-size:14px}
+  footer{text-align:center;color:var(--muted);font-size:12px;padding:10px 0 30px}
+  @media (max-width:720px){.grid{grid-template-columns:1fr}.qr{flex-direction:column;text-align:center}}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">RH</div>
+  <h1>Gestion des employés</h1>
+  <p>Salaires · Avances · Absences · Relevés — choisissez votre version</p>
+</header>
+
+<main>
+  <div class="grid">
+    <section class="card">
+      <h2><span class="num">1</span>En ligne (navigateur)</h2>
+      <p><span class="tag">PC</span><span class="tag">Android</span><span class="tag">iPhone</span><br>Rien à installer : ouvrez le lien dans Chrome, Edge, Safari ou Firefox et connectez-vous.</p>
+      <div class="url">https://nkthitech-dotcom.github.io/MCI-RH/</div>
+      <div class="btns"><a class="btn" href="./">Ouvrir l'application</a></div>
+    </section>
+
+    <section class="card">
+      <h2><span class="num">2</span>Application installable</h2>
+      <p><span class="tag">PC</span><span class="tag">Android</span><span class="tag">iPhone</span><br>Icône RH sur le bureau ou l'écran d'accueil, fenêtre sans barre d'adresse.</p>
+      <ol id="pwa-steps">
+        <li>Android / PC : bouton ci-dessous, ou menu ⋮ du navigateur › « Installer l'application ».</li>
+        <li>iPhone : Safari › Partager › « Sur l'écran d'accueil ».</li>
+      </ol>
+      <div class="btns"><button class="btn" id="pwa">📲 Installer l'application</button></div>
+    </section>
+
+    <section class="card">
+      <h2><span class="num">3</span>Android (APK)</h2>
+      <p><span class="tag">Android 5 et plus</span><br>Téléchargez le fichier sur le téléphone, ouvrez-le et autorisez « Installer des applications inconnues ».</p>
+      <div class="url">https://github.com/nkthitech-dotcom/MCI-RH/releases/latest/download/GestionEmployes.apk</div>
+      <div class="btns"><a class="btn" href="https://github.com/nkthitech-dotcom/MCI-RH/releases/latest/download/GestionEmployes.apk">📱 Télécharger l'APK</a></div>
+    </section>
+
+    <section class="card">
+      <h2><span class="num">4</span>Windows (.exe)</h2>
+      <p><span class="tag">Windows 10 / 11 – 64 bits</span><br>Au premier lancement : « Informations complémentaires » › « Exécuter quand même ».</p>
+      <div class="url">https://github.com/nkthitech-dotcom/MCI-RH/releases/download/windows/GestionEmployes-Setup.exe</div>
+      <div class="btns">
+        <a class="btn" href="https://github.com/nkthitech-dotcom/MCI-RH/releases/download/windows/GestionEmployes-Setup.exe">💻 Installer (Setup)</a>
+        <a class="btn light" href="https://github.com/nkthitech-dotcom/MCI-RH/releases/download/windows/GestionEmployes-Portable.exe">Sans installation (Portable)</a>
+      </div>
+    </section>
+  </div>
+
+  <div class="qr">
+    <img src="icons/qr-telecharger.png" alt="QR code de cette page">
+    <div><b>Sur téléphone : scannez ce code</b>
+      <p>Il ouvre cette page sur le téléphone pour installer l'application ou télécharger l'APK.</p>
+      <p>Les 4 versions utilisent les mêmes comptes et les mêmes données.</p></div>
+  </div>
+</main>
+<footer>Gestion des employés — NKT HITECH</footer>
+
+<script>
+  let evt = null;
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); evt = e; });
+  document.getElementById("pwa").onclick = async () => {
+    if (evt) { evt.prompt(); await evt.userChoice; evt = null; return; }
+    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    alert(ios ? "Dans Safari : touchez Partager, puis « Sur l'écran d'accueil »."
+              : "Ouvrez le menu du navigateur (⋮ ou …) et choisissez « Installer l'application » ou « Ajouter à l'écran d'accueil ».");
+  };
+</script>
+</body>
+</html>
