@@ -246,7 +246,7 @@ document.addEventListener("click", (e) => {
   ({
     info: dlgInfo, employes: viewEmployes, import: dlgImport, modeles: downloadModeles,
     journaux: dlgJournaux, utilisateurs: () => viewParametres(), parametres: () => viewParametres(),
-    "v-journal": viewJournal, "v-gl": () => viewGL(), "v-balance": () => viewBalance(), "v-abs": viewAbsences, absence: () => dlgAbsence(), dash: () => viewDashboard(), "v-credits": viewCredits
+    "v-journal": viewJournal, "v-gl": () => viewGL(), "v-balance": () => viewBalance(), "v-abs": viewAbsences, absence: () => dlgAbsence(), dash: () => viewDashboard(), "v-credits": viewCredits, "v-avs": () => viewAvancement()
   })[act]?.();
 });
 
@@ -1330,6 +1330,148 @@ function dlgCredit(c) {
   });
 }
 
+/* ---------- AVANCEMENT SALAIRE (fiche mensuelle automatique) ---------- */
+const AVS_LIGNES = [
+  { k: "sal", l: "MONTANT TOUS SALAIRES", li: "MONTANT SALAIRE" },
+  { k: "av", l: "AVANCE SALAIRE" },
+  { k: "abs", l: "MONTANT ABSENCE", c: "red" },
+  { k: "vte", l: "VENTE (SELYA)", c: "green" },
+  { k: "cre", l: "MONTANT LISTE CRÉDITS PAR MOIS" }
+];
+function avsCat(r) {
+  const code = (jById(r.journal_id)?.code || "").toUpperCase(), p = (r.piece || "").toUpperCase();
+  if (code === "SAL") return "sal";
+  if (code === "AV") return "av";
+  if (code === "ABS") return "abs";
+  if (code === "CRE") return "cre";
+  if (code === "VTE") return "vte";
+  if (p.startsWith("ABS")) return "abs";
+  if (p.startsWith("AVANCE")) return "av";
+  if (p.startsWith("VENTE") || p.startsWith("SELYA")) return "vte";
+  if (p.startsWith("RETENUE CR")) return "cre";
+  if (p.startsWith("SALAIRE")) return "sal";
+  return null;   // caisse, banque, reports… : hors fiche
+}
+function avsCalc(rows) {
+  const z = () => ({ sal: 0, av: 0, abs: 0, vte: 0, cre: 0, n: 0 });
+  const tot = z(), by = {};
+  rows.forEach((r) => {
+    const k = avsCat(r); if (!k) return;
+    const v = k === "sal" ? +r.debit - +r.credit : +r.credit - +r.debit;
+    (by[r.employe_id] ||= z())[k] += v; by[r.employe_id].n++; tot[k] += v;
+  });
+  const rest = (o) => r2(o.sal - o.av - o.abs - o.vte - o.cre);
+  tot.rest = rest(tot); Object.values(by).forEach((o) => o.rest = rest(o));
+  return { tot, by };
+}
+function avsFiche(v, { sub = "", indiv = false, cachet = null } = {}) {
+  const today = new Date().toLocaleDateString("fr-FR"), cur = esc(S.soc.devise || "MRU");
+  return `<div class="avs">
+    <div class="avs-date">Date, le ${today}</div>
+    <div class="avs-title">AVANCEMENT SALAIRE</div>
+    ${sub ? `<div class="avs-sub">${sub}</div>` : ""}
+    <table class="avs-t">${AVS_LIGNES.map((x) => `<tr><td class="l ${x.c || ""}">${indiv && x.li ? x.li : x.l}</td><td class="v">${v[x.k] ? fmt0(v[x.k]) : ""}</td><td class="u">${cur}</td></tr>`).join("")}
+      <tr class="rest"><td class="l">RESTANT SALAIRE</td><td class="v ${v.rest < 0 ? "neg" : ""}">${fmt0(v.rest)}</td><td class="u">${cur}</td></tr></table>
+    <div class="avs-sign">Signature${cachet ? `<br><img src="${cachet}" alt="">` : ""}</div>
+  </div>`;
+}
+async function viewAvancement(m) {
+  if (isAbs()) return;
+  setView("avs", () => viewAvancement(S.avsMois));
+  const y = S.exercice, t = new Date();
+  m = m || S.avsMois || (t.getFullYear() === y ? t.getMonth() + 1 : 12);
+  S.avsMois = m;
+  const d1 = iso(y, m, 1), d2 = iso(y, m, lastDay(y, m)), moisTxt = `${MOIS[m - 1]} ${y}`;
+  $("#main").innerHTML = `<div class="view-head"><h2>🧾 Avancement salaire</h2><span class="sub">Calculé automatiquement chaque mois : salaires − avances − absences − ventes (Selya) − retenues de crédits</span></div>
+    <div class="view-head">
+      <label class="inline">Mois <select id="avs-m">${MOIS.map((x, i) => `<option value="${i + 1}" ${i + 1 === m ? "selected" : ""}>${x} ${y}</option>`).join("")}</select></label>
+      <button class="btn rw" id="avs-av">+ Avance</button><button class="btn rw" id="avs-vte">+ Vente (Selya)</button>
+      <span class="grow"></span>
+      <button class="btn" id="avs-xls">Exporter Excel</button>
+      <button class="btn" id="avs-pdet">🖨 Détail par employé</button>
+      <button class="btn" id="avs-pind">🖨 Fiches individuelles</button>
+      <button class="btn primary" id="avs-p">🖨 Imprimer la fiche</button></div>
+    <div id="avs-body"><div class="empty">Calcul…</div></div>`;
+  $("#avs-m").onchange = (e) => viewAvancement(+e.target.value);
+  $("#avs-av").onclick = () => dlgMouvement("avance");
+  $("#avs-vte").onclick = () => dlgMouvement("vente");
+  await syncCredits();
+  let rows;
+  try { rows = await fetchAll(() => sb.from("rh_ecritures").select("employe_id,journal_id,piece,debit,credit").eq("societe_id", S.soc.id).gte("date", d1).lte("date", d2)); }
+  catch (e) { $("#avs-body").innerHTML = `<div class="empty">Impossible de charger les données.</div>`; return fail(e); }
+  const { tot, by } = avsCalc(rows);
+  const list = Object.entries(by).map(([id, v]) => ({ e: empById(id), ...v })).filter((x) => x.e).sort((a, b) => cmpCompte(a.e, b.e));
+  const detail = (l) => `<table class="grid avs-d"><thead><tr><th>Compte</th><th>Nom / Prénoms</th><th class="num">Salaire</th><th class="num">Avance</th><th class="num">Absence</th><th class="num">Vente (Selya)</th><th class="num">Crédit</th><th class="num">Restant</th></tr></thead>
+    <tbody>${l.map((x) => `<tr class="click" data-id="${x.e.id}"><td>${esc(x.e.compte)}</td><td>${esc(x.e.nom)}</td><td class="num">${fmt(x.sal)}</td><td class="num">${fmt(x.av)}</td><td class="num">${fmt(x.abs)}</td><td class="num">${fmt(x.vte)}</td><td class="num">${fmt(x.cre)}</td><td class="num ${x.rest < 0 ? "neg" : ""}"><b>${fmt0(x.rest)}</b></td></tr>`).join("") || `<tr><td colspan="8" class="empty">Aucun mouvement en ${moisTxt}</td></tr>`}</tbody>
+    <tfoot><tr><td></td><td>TOTAL (${l.length})</td><td class="num">${fmt0(l.reduce((s, x) => s + x.sal, 0))}</td><td class="num">${fmt0(l.reduce((s, x) => s + x.av, 0))}</td><td class="num">${fmt0(l.reduce((s, x) => s + x.abs, 0))}</td><td class="num">${fmt0(l.reduce((s, x) => s + x.vte, 0))}</td><td class="num">${fmt0(l.reduce((s, x) => s + x.cre, 0))}</td><td class="num">${fmt0(l.reduce((s, x) => s + x.rest, 0))}</td></tr></tfoot></table>`;
+  const neg = list.filter((x) => x.rest < 0);
+  $("#avs-body").innerHTML = `<div class="avs-wrap">
+      <div class="avs-card">${avsFiche(tot, { sub: `Mois de ${moisTxt.toLowerCase()} — ${list.length} employé(s)` })}</div>
+      <div class="dcard" style="min-width:0">
+        <div class="dc-h"><h3>Détail par employé — ${moisTxt}</h3><span class="grow"></span><input id="avs-q" placeholder="N° de compte ou nom…" style="width:200px"></div>
+        ${neg.length ? `<p class="hint" style="margin:0 0 8px;color:var(--bad)">⚠ ${neg.length} employé(s) avec un restant négatif (retenues supérieures au salaire du mois).</p>` : ""}
+        <div class="grid-wrap" id="avs-det">${detail(list)}</div>
+        <p class="hint" style="margin:8px 0 0">Salaires : journal Salaires (débits). Avances : journal Avances. Absences : journal Absences. Ventes : journal « ${esc(S.journaux.find((j) => (j.code || "").toUpperCase() === "VTE")?.nom || "Ventes (Selya)")} ». Crédits : retenues automatiques. Cliquez sur une ligne pour sa fiche.</p>
+      </div></div>`;
+  const bindRows = () => $$("#avs-det tbody tr[data-id]").forEach((tr) => tr.onclick = () => {
+    const x = list.find((o) => o.e.id === tr.dataset.id);
+    modal({ title: `Avancement salaire — ${x.e.compte} ${x.e.nom}`, body: avsFiche(x, { sub: `${esc(x.e.compte)} — ${esc(x.e.nom)} — ${moisTxt}`, indiv: true }),
+      buttons: [{ label: "Grand livre", onClick: () => { viewGL({ cpt: x.e.compte, run: true }); } }, { label: "Fermer" },
+        { label: "🖨 Imprimer", cls: "primary", onClick: () => { printDoc("", "", avsFiche(x, { sub: `Compte ${esc(x.e.compte)} — ${esc(x.e.nom)} — ${moisTxt}`, indiv: true })); return false; } }] });
+  });
+  $("#avs-q").oninput = (ev) => { const q = ev.target.value.trim().toLowerCase();
+    $("#avs-det").innerHTML = detail(list.filter((x) => !q || String(x.e.compte).toLowerCase().startsWith(q) || x.e.nom.toLowerCase().includes(q))); bindRows(); };
+  bindRows();
+  $("#avs-p").onclick = () => printDoc("", "", avsFiche(tot, { sub: `Mois de ${moisTxt.toLowerCase()} — ${list.length} employé(s)` }));
+  $("#avs-pdet").onclick = () => printDoc("Avancement salaire — détail par employé", moisTxt, detail(list).replace(/ class="click"/g, ""));
+  $("#avs-pind").onclick = () => {
+    if (!list.length) return toast("Aucun employé à imprimer ce mois-ci", "err");
+    const body = list.map((x, i) => `<div class="${i ? "pbreak" : ""}">${i ? printHead() : ""}${avsFiche(x, { sub: `Compte ${esc(x.e.compte)} — ${esc(x.e.nom)} — ${moisTxt}`, indiv: true, cachet: S.soc.cachet })}</div>`).join("");
+    printDoc("", "", body, { ...S.soc, cachet: null });
+  };
+  $("#avs-xls").onclick = () => exportXlsx(`${S.soc.code}_avancement_salaire_${y}-${pad(m)}.xlsx`, `Avancement ${pad(m)}-${y}`, [
+    ["AVANCEMENT SALAIRE — " + moisTxt], [],
+    ...AVS_LIGNES.map((x) => [x.l, r2(tot[x.k])]), ["RESTANT SALAIRE", tot.rest], [],
+    ["Compte", "Nom / Prénoms", "Salaire", "Avance", "Absence", "Vente (Selya)", "Crédit", "Restant"],
+    ...list.map((x) => [x.e.compte, x.e.nom, r2(x.sal), r2(x.av), r2(x.abs), r2(x.vte), r2(x.cre), x.rest])]);
+}
+/* saisie rapide : avance ou vente (Selya) */
+function dlgMouvement(kind, pre) {
+  if (!isManager()) return;
+  const K = kind === "vente"
+    ? { code: "VTE", titre: "Ajouter une vente (Selya)", piece: "VENTE SELYA", lib: "", ph: "Désignation (articles pris)" }
+    : { code: "AV", titre: "Ajouter une avance sur salaire", piece: "AVANCE", lib: "AVANCE SUR SALAIRE", ph: "Libellé" };
+  const j = S.journaux.find((x) => (x.code || "").toUpperCase() === K.code);
+  if (!j) return toast(`Pas de journal « ${K.code} » : créez-le dans Outils › Gérer les journaux.`, "err");
+  const t = new Date(), y = S.exercice, m = S.avsMois || S.mois;
+  const defDate = t.getFullYear() === y && t.getMonth() + 1 === m ? iso(y, m, t.getDate()) : iso(y, m, 1);
+  const save = async (bg) => {
+    const e = S.employes.find((x) => x.compte === $("#q-cpt", bg).value.trim());
+    if (!e) { toast("Choisissez l'employé (numéro de compte ou bouton liste)", "err"); return false; }
+    const mt = r2(num($("#q-mt", bg).value)), date = $("#q-date", bg).value;
+    if (!(mt > 0)) { toast("Montant invalide", "err"); return false; }
+    if (!date) { toast("Date obligatoire", "err"); return false; }
+    const { error } = await sb.from("rh_ecritures").insert({ societe_id: S.soc.id, journal_id: j.id, employe_id: e.id, date, piece: K.piece,
+      libelle: ($("#q-lib", bg).value.trim() || K.lib || K.piece).toUpperCase(), debit: 0, credit: mt });
+    if (error) { fail(error); return false; }
+    toast(`${kind === "vente" ? "Vente" : "Avance"} enregistrée : ${e.nom} — ${fmt0(mt)}`, "ok");
+    return true;
+  };
+  modal({ title: K.titre, cls: "sc",
+    body: `<div class="sc-grid">
+      <label>Employé</label>${cptField("q-cpt", pre?.compte || "")}
+      <label>Date</label><input type="date" id="q-date" class="sc-in" value="${defDate}" style="width:170px">
+      <label>Montant</label><div class="sc-line"><input type="number" id="q-mt" class="sc-in" min="1" step="1" style="width:140px"><span>${esc(S.soc.devise || "MRU")}</span></div>
+      <label>${kind === "vente" ? "Articles" : "Libellé"}</label><input id="q-lib" class="sc-in" value="${esc(K.lib)}" placeholder="${K.ph}">
+    </div><p class="hint" style="margin:0">Inscrit au crédit du compte, dans le journal « ${esc(j.nom)} ». Déduit du restant salaire du mois.</p>`,
+    onOpen: (bg) => { bindCpt(bg, "q-cpt"); enterGo(bg); },
+    buttons: [
+      { label: "✖ Fermer", cls: "sc-btn left", onClick: async () => { if (S.view === "avs") viewAvancement(S.avsMois); } },
+      { label: "Enregistrer + autre", cls: "sc-btn", onClick: async (bg) => { if (await save(bg)) { $("#q-cpt", bg).value = ""; $("#q-cpt-nom", bg).textContent = ""; $("#q-mt", bg).value = ""; $("#q-lib", bg).value = K.lib; $("#q-cpt", bg).focus(); } return false; } },
+      { label: "✔ Enregistrer", cls: "sc-btn sc-go", onClick: async (bg) => { if (!(await save(bg))) return false; if (S.view === "avs") viewAvancement(S.avsMois); } }]
+  });
+}
+
 /* ---------- FICHE DES ABSENCES ---------- */
 function viewAbsences() {
   setView("absences", viewAbsences);
@@ -1400,20 +1542,23 @@ function reportOut(title, sub, body, xlsName, xl) {
   $("#r-xls").onclick = () => exportXlsx(xlsName, title, xl);
   $("#r-print").onclick = () => printDoc(title, sub, body);
 }
-function printDoc(title, sub, body, soc = S.soc, landscape = false) {
+function printHead(soc = S.soc) {
   const now = new Date();
-  $("#print-root").classList.toggle("landscape", !!landscape);
   const lines = [soc.adresse, [soc.ville, soc.pays].filter(Boolean).join(" – "), [soc.tel && "Tél : " + soc.tel, soc.gsm && "GSM : " + soc.gsm].filter(Boolean).join("  "),
     [soc.email, soc.nif && "NIF : " + soc.nif, soc.rc && "RC : " + soc.rc].filter(Boolean).join("  ·  ")].filter(Boolean);
-  $("#print-root").innerHTML = `
-    <div class="p-head">${soc.logo ? `<img src="${soc.logo}" alt="">` : ""}
+  return `<div class="p-head">${soc.logo ? `<img src="${soc.logo}" alt="">` : ""}
       <div class="soc"><b>${esc(soc.nom)}</b><br>${lines.map(esc).join("<br>")}</div>
-      <div class="when">Le : ${now.toLocaleDateString("fr-FR")}<br>à : ${now.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</div></div>
-    <div class="p-title">${esc(title)}</div><div class="p-sub">${sub}</div>
+      <div class="when">Le : ${now.toLocaleDateString("fr-FR")}<br>à : ${now.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</div></div>`;
+}
+function printDoc(title, sub, body, soc = S.soc, landscape = false) {
+  $("#print-root").classList.toggle("landscape", !!landscape);
+  $("#print-root").innerHTML = `
+    ${printHead(soc)}
+    ${title ? `<div class="p-title">${esc(title)}</div>` : ""}${sub ? `<div class="p-sub">${sub}</div>` : ""}
     ${body}
     ${soc.cachet ? `<div class="p-cachet"><img src="${soc.cachet}" alt=""></div>` : ""}
     <div class="p-foot">${soc.pied_page ? `<img src="${soc.pied_page}" alt="">` : ""}</div>`;
-  setTimeout(() => IN_APP ? window.AndroidApp.print(title) : window.print(), 250);
+  setTimeout(() => IN_APP ? window.AndroidApp.print(title || "Avancement salaire") : window.print(), 250);
 }
 
 /* ---------- Excel ---------- */
