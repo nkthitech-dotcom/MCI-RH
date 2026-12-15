@@ -1330,13 +1330,13 @@ function dlgCredit(c) {
   });
 }
 
-/* ---------- AVANCEMENT SALAIRE (fiche mensuelle automatique) ---------- */
+/* ---------- AVANCEMENT SALAIRE (fiche professionnelle, calculée chaque mois) ---------- */
 const AVS_LIGNES = [
-  { k: "sal", l: "MONTANT TOUS SALAIRES", li: "MONTANT SALAIRE" },
-  { k: "av", l: "AVANCE SALAIRE" },
-  { k: "abs", l: "MONTANT ABSENCE", c: "red" },
-  { k: "vte", l: "VENTE (SELYA)", c: "green" },
-  { k: "cre", l: "MONTANT LISTE CRÉDITS PAR MOIS" }
+  { k: "sal", l: "Montant tous salaires" },
+  { k: "av", l: "Avance sur salaire" },
+  { k: "abs", l: "Montant absences" },
+  { k: "vte", l: "Ventes (Selya)" },
+  { k: "cre", l: "Remboursement crédits" }
 ];
 function avsCat(r) {
   const code = (jById(r.journal_id)?.code || "").toUpperCase(), p = (r.piece || "").toUpperCase();
@@ -1353,26 +1353,99 @@ function avsCat(r) {
   return null;   // caisse, banque, reports… : hors fiche
 }
 function avsCalc(rows) {
-  const z = () => ({ sal: 0, av: 0, abs: 0, vte: 0, cre: 0, n: 0 });
+  const z = () => ({ sal: 0, av: 0, abs: 0, vte: 0, cre: 0, nAv: 0, nAbs: 0, nVte: 0, nCre: 0, jAbs: 0, n: 0 });
   const tot = z(), by = {};
   rows.forEach((r) => {
     const k = avsCat(r); if (!k) return;
     const v = k === "sal" ? +r.debit - +r.credit : +r.credit - +r.debit;
-    (by[r.employe_id] ||= z())[k] += v; by[r.employe_id].n++; tot[k] += v;
+    const o = (by[r.employe_id] ||= z());
+    [o, tot].forEach((t) => {
+      t[k] += v; t.n++;
+      if (k === "av") t.nAv++; if (k === "vte") t.nVte++; if (k === "cre") t.nCre++;
+      if (k === "abs") { t.nAbs++; t.jAbs += r.jours != null ? +r.jours : 0; }
+    });
   });
-  const rest = (o) => r2(o.sal - o.av - o.abs - o.vte - o.cre);
-  tot.rest = rest(tot); Object.values(by).forEach((o) => o.rest = rest(o));
+  const fin = (o) => { o.ret = r2(o.av + o.abs + o.vte + o.cre); o.rest = r2(o.sal - o.ret); };
+  fin(tot); Object.values(by).forEach(fin);
   return { tot, by };
 }
-function avsFiche(v, { sub = "", indiv = false, cachet = null } = {}) {
-  const today = new Date().toLocaleDateString("fr-FR"), cur = esc(S.soc.devise || "MRU");
-  return `<div class="avs">
-    <div class="avs-date">Date, le ${today}</div>
-    <div class="avs-title">AVANCEMENT SALAIRE</div>
-    ${sub ? `<div class="avs-sub">${sub}</div>` : ""}
-    <table class="avs-t">${AVS_LIGNES.map((x) => `<tr><td class="l ${x.c || ""}">${indiv && x.li ? x.li : x.l}</td><td class="v">${v[x.k] ? fmt0(v[x.k]) : ""}</td><td class="u">${cur}</td></tr>`).join("")}
-      <tr class="rest"><td class="l">RESTANT SALAIRE</td><td class="v ${v.rest < 0 ? "neg" : ""}">${fmt0(v.rest)}</td><td class="u">${cur}</td></tr></table>
-    <div class="avs-sign">Signature${cachet ? `<br><img src="${cachet}" alt="">` : ""}</div>
+/* montant en lettres (français) */
+function enLettres(n) {
+  const U = ["zéro", "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix", "onze", "douze", "treize", "quatorze", "quinze", "seize"];
+  const D = ["", "dix", "vingt", "trente", "quarante", "cinquante", "soixante"];
+  const c100 = (x, avantMille) => {
+    if (x <= 16) return U[x];
+    if (x < 20) return "dix-" + U[x - 10];
+    const d = Math.floor(x / 10), u = x % 10;
+    if (d === 7) return x === 71 ? "soixante et onze" : "soixante-" + c100(x - 60);
+    if (d === 8) return u ? "quatre-vingt-" + U[u] : (avantMille ? "quatre-vingt" : "quatre-vingts");
+    if (d === 9) return "quatre-vingt-" + c100(x - 80);
+    return D[d] + (u === 0 ? "" : u === 1 ? " et un" : "-" + U[u]);
+  };
+  const c1000 = (x, avantMille) => {
+    const c = Math.floor(x / 100), r = x % 100;
+    let s = c === 0 ? "" : c === 1 ? "cent" : U[c] + " cent" + (r === 0 && !avantMille ? "s" : "");
+    if (r) s += (s ? " " : "") + c100(r, avantMille);
+    return s;
+  };
+  n = Math.round(Math.abs(n) * 100) / 100;
+  const ent = Math.floor(n), dec = Math.round((n - ent) * 100);
+  const mrd = Math.floor(ent / 1e9), mio = Math.floor(ent / 1e6) % 1000, mil = Math.floor(ent / 1000) % 1000, rest = ent % 1000;
+  const p = [];
+  if (mrd) p.push(c1000(mrd) + " milliard" + (mrd > 1 ? "s" : ""));
+  if (mio) p.push(c1000(mio) + " million" + (mio > 1 ? "s" : ""));
+  if (mil) p.push(mil === 1 ? "mille" : c1000(mil, true) + " mille");
+  if (rest) p.push(c1000(rest));
+  let s = p.join(" ") || "zéro";
+  if (dec) s += " virgule " + c100(dec);
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+function avsFiche(v, { emp = null, y, m, effectif = 0, credReste = null, cachet = S.soc.cachet } = {}) {
+  const soc = S.soc, cur = esc(soc.devise || "MRU"), today = new Date().toLocaleDateString("fr-FR");
+  const numero = `AVS-${y}${pad(m)}-${emp ? esc(emp.compte) : "REC"}`;
+  const sl = [soc.adresse, soc.ville].filter(Boolean).map(esc).join(" – ");
+  const ids = [soc.tel && "Tél. " + esc(soc.tel), soc.nif && "NIF " + esc(soc.nif), soc.rc && "RC " + esc(soc.rc)].filter(Boolean).join(" · ");
+  const jTxt = (j) => `${String(r2(j)).replace(".", ",")} jour${j > 1 ? "s" : ""}`;
+  const nb = (k, mot) => (k ? `${k} ${mot}${k > 1 ? "s" : ""}` : "—");
+  const ligne = (cls, lib, det, gain, ret) => `<tr class="${cls}"><td>${lib}</td><td class="det">${det}</td><td class="n">${gain ? fmt0(gain) : ""}</td><td class="n">${ret ? fmt0(ret) : ""}</td></tr>`;
+  const neg = v.rest < 0;
+  return `<div class="fp">
+    <div class="fp-top">
+      <div class="fp-soc">${soc.logo ? `<img src="${soc.logo}" alt="">` : `<div class="fp-mark">RH</div>`}
+        <div><b>${esc(soc.nom)}</b>${sl ? `<br><small>${sl}</small>` : ""}${ids ? `<br><small>${ids}</small>` : ""}</div></div>
+      <div class="fp-doc"><div class="fp-title">${emp ? "AVANCEMENT SUR SALAIRE" : "ÉTAT RÉCAPITULATIF"}<span>${emp ? "Fiche individuelle" : "Avancement salaire — tous les employés"}</span></div>
+        <table class="fp-meta"><tr><td>N°</td><td>${numero}</td></tr><tr><td>Période</td><td>${MOIS[m - 1]} ${y}</td></tr><tr><td>Édité le</td><td>${today}</td></tr></table></div>
+    </div>
+    ${emp ? `<div class="fp-emp">
+        <div><span>Matricule</span><b>${esc(emp.compte)}</b></div>
+        <div class="w2"><span>Nom et prénoms</span><b>${esc(emp.nom)}</b></div>
+        <div><span>Fonction</span><b>${esc(emp.poste || "—")}</b></div>
+        <div><span>Date d'embauche</span><b>${emp.date_embauche ? dfr(emp.date_embauche) : "—"}</b></div>
+        <div><span>Salaire de base</span><b>${+emp.salaire_base ? fmt0(+emp.salaire_base) + " " + cur : "—"}</b></div></div>`
+      : `<div class="fp-emp">
+        <div><span>Effectif concerné</span><b>${effectif} employé${effectif > 1 ? "s" : ""}</b></div>
+        <div><span>Avances</span><b>${nb(v.nAv, "opération")}</b></div>
+        <div><span>Absences</span><b>${v.jAbs ? jTxt(v.jAbs) : nb(v.nAbs, "absence")}</b></div>
+        <div><span>Ventes (Selya)</span><b>${nb(v.nVte, "achat")}</b></div>
+        <div><span>Retenues de crédit</span><b>${nb(v.nCre, "employé")}</b></div>
+        <div><span>Total des retenues</span><b>${fmt0(v.ret)} ${cur}</b></div></div>`}
+    <table class="fp-t"><thead><tr><th>Libellé</th><th>Base / détail</th><th class="n">Gains (${cur})</th><th class="n">Retenues (${cur})</th></tr></thead>
+      <tbody>
+        ${ligne("", emp ? "Salaire du mois" : "Montant tous salaires", emp ? (+emp.salaire_base ? `Base mensuelle ${fmt0(+emp.salaire_base)}` : "—") : `${effectif} salarié${effectif > 1 ? "s" : ""}`, v.sal, 0)}
+        ${ligne("", "Avance sur salaire", nb(v.nAv, "opération"), 0, v.av)}
+        ${ligne("abs", "Absences", v.jAbs ? jTxt(v.jAbs) : nb(v.nAbs, "absence"), 0, v.abs)}
+        ${ligne("vte", "Ventes (Selya)", nb(v.nVte, "achat"), 0, v.vte)}
+        ${ligne("", "Remboursement de crédit", emp && credReste != null ? `Reste dû après cette retenue : ${fmt0(credReste)}` : nb(v.nCre, "retenue"), 0, v.cre)}
+      </tbody>
+      <tfoot><tr><td colspan="2">Totaux</td><td class="n">${fmt0(v.sal)}</td><td class="n">${fmt0(v.ret)}</td></tr></tfoot></table>
+    <div class="fp-net ${neg ? "neg" : ""}"><span>${neg ? "SOLDE NÉGATIF — RETENUES SUPÉRIEURES AU SALAIRE" : "NET À PAYER — RESTANT SALAIRE"}</span><b>${fmt0(v.rest)} ${cur}</b></div>
+    <div class="fp-words">${neg ? "Solde négatif de" : `Arrêté${emp ? "e" : ""} la présente ${emp ? "fiche" : "situation"} à la somme de`} : <b>${enLettres(v.rest)} ouguiya${Math.abs(v.rest) >= 2 ? "s" : ""}</b>${neg ? " (à reporter sur le mois suivant)" : ""}.</div>
+    <div class="fp-sign">
+      ${emp ? `<div><div class="lab">Signature de l'employé</div><div class="sub">précédée de la mention « Lu et approuvé »</div><div class="box"></div></div>`
+            : `<div><div class="lab">Le Comptable</div><div class="box"></div></div>`}
+      <div class="right">${cachet ? `<img src="${cachet}" alt="">` : `<div class="lab">La Direction</div><div class="sub">Cachet et signature</div><div class="box"></div>`}</div>
+    </div>
+    <div class="fp-foot">Document généré par Gestion des employés · ${numero}</div>
   </div>`;
 }
 async function viewAvancement(m) {
@@ -1390,50 +1463,57 @@ async function viewAvancement(m) {
       <button class="btn" id="avs-xls">Exporter Excel</button>
       <button class="btn" id="avs-pdet">🖨 Détail par employé</button>
       <button class="btn" id="avs-pind">🖨 Fiches individuelles</button>
-      <button class="btn primary" id="avs-p">🖨 Imprimer la fiche</button></div>
+      <button class="btn primary" id="avs-p">🖨 Imprimer l'état récapitulatif</button></div>
     <div id="avs-body"><div class="empty">Calcul…</div></div>`;
   $("#avs-m").onchange = (e) => viewAvancement(+e.target.value);
   $("#avs-av").onclick = () => dlgMouvement("avance");
   $("#avs-vte").onclick = () => dlgMouvement("vente");
   await syncCredits();
-  let rows;
-  try { rows = await fetchAll(() => sb.from("rh_ecritures").select("employe_id,journal_id,piece,debit,credit").eq("societe_id", S.soc.id).gte("date", d1).lte("date", d2)); }
-  catch (e) { $("#avs-body").innerHTML = `<div class="empty">Impossible de charger les données.</div>`; return fail(e); }
+  let rows, credits = [];
+  try {
+    [rows, credits] = await Promise.all([
+      fetchAll(() => sb.from("rh_ecritures").select("employe_id,journal_id,piece,jours,debit,credit").eq("societe_id", S.soc.id).gte("date", d1).lte("date", d2)),
+      loadCredits().catch(() => [])
+    ]);
+  } catch (e) { $("#avs-body").innerHTML = `<div class="empty">Impossible de charger les données.</div>`; return fail(e); }
   const { tot, by } = avsCalc(rows);
+  // reste dû sur les crédits de chaque employé à la fin du mois
+  const credReste = {};
+  credits.forEach((c) => { const r = +c.montant - +c.deja_rembourse - c.ech.filter((x) => x.mois <= d2).reduce((s, x) => s + +x.montant, 0);
+    credReste[c.employe_id] = r2((credReste[c.employe_id] || 0) + Math.max(0, r)); });
   const list = Object.entries(by).map(([id, v]) => ({ e: empById(id), ...v })).filter((x) => x.e).sort((a, b) => cmpCompte(a.e, b.e));
-  const detail = (l) => `<table class="grid avs-d"><thead><tr><th>Compte</th><th>Nom / Prénoms</th><th class="num">Salaire</th><th class="num">Avance</th><th class="num">Absence</th><th class="num">Vente (Selya)</th><th class="num">Crédit</th><th class="num">Restant</th></tr></thead>
+  const fiche = (x) => avsFiche(x, { emp: x.e, y, m, credReste: credReste[x.e.id] ?? null });
+  const recap = () => avsFiche(tot, { y, m, effectif: list.length });
+  const detail = (l) => `<table class="grid avs-d"><thead><tr><th>Compte</th><th>Nom / Prénoms</th><th class="num">Salaire</th><th class="num">Avance</th><th class="num">Absence</th><th class="num">Vente (Selya)</th><th class="num">Crédit</th><th class="num">Net à payer</th></tr></thead>
     <tbody>${l.map((x) => `<tr class="click" data-id="${x.e.id}"><td>${esc(x.e.compte)}</td><td>${esc(x.e.nom)}</td><td class="num">${fmt(x.sal)}</td><td class="num">${fmt(x.av)}</td><td class="num">${fmt(x.abs)}</td><td class="num">${fmt(x.vte)}</td><td class="num">${fmt(x.cre)}</td><td class="num ${x.rest < 0 ? "neg" : ""}"><b>${fmt0(x.rest)}</b></td></tr>`).join("") || `<tr><td colspan="8" class="empty">Aucun mouvement en ${moisTxt}</td></tr>`}</tbody>
     <tfoot><tr><td></td><td>TOTAL (${l.length})</td><td class="num">${fmt0(l.reduce((s, x) => s + x.sal, 0))}</td><td class="num">${fmt0(l.reduce((s, x) => s + x.av, 0))}</td><td class="num">${fmt0(l.reduce((s, x) => s + x.abs, 0))}</td><td class="num">${fmt0(l.reduce((s, x) => s + x.vte, 0))}</td><td class="num">${fmt0(l.reduce((s, x) => s + x.cre, 0))}</td><td class="num">${fmt0(l.reduce((s, x) => s + x.rest, 0))}</td></tr></tfoot></table>`;
   const neg = list.filter((x) => x.rest < 0);
   $("#avs-body").innerHTML = `<div class="avs-wrap">
-      <div class="avs-card">${avsFiche(tot, { sub: `Mois de ${moisTxt.toLowerCase()} — ${list.length} employé(s)` })}</div>
+      <div class="avs-card">${recap()}</div>
       <div class="dcard" style="min-width:0">
         <div class="dc-h"><h3>Détail par employé — ${moisTxt}</h3><span class="grow"></span><input id="avs-q" placeholder="N° de compte ou nom…" style="width:200px"></div>
-        ${neg.length ? `<p class="hint" style="margin:0 0 8px;color:var(--bad)">⚠ ${neg.length} employé(s) avec un restant négatif (retenues supérieures au salaire du mois).</p>` : ""}
+        ${neg.length ? `<p class="hint" style="margin:0 0 8px;color:var(--bad)">⚠ ${neg.length} employé(s) avec un solde négatif (retenues supérieures au salaire du mois).</p>` : ""}
         <div class="grid-wrap" id="avs-det">${detail(list)}</div>
-        <p class="hint" style="margin:8px 0 0">Salaires : journal Salaires (débits). Avances : journal Avances. Absences : journal Absences. Ventes : journal « ${esc(S.journaux.find((j) => (j.code || "").toUpperCase() === "VTE")?.nom || "Ventes (Selya)")} ». Crédits : retenues automatiques. Cliquez sur une ligne pour sa fiche.</p>
+        <p class="hint" style="margin:8px 0 0">Salaires : journal Salaires. Avances : journal Avances. Absences : journal Absences. Ventes : journal « ${esc(S.journaux.find((j) => (j.code || "").toUpperCase() === "VTE")?.nom || "Ventes (Selya)")} ». Crédits : retenues automatiques. Cliquez sur une ligne pour la fiche individuelle.</p>
       </div></div>`;
+  const printFiches = (l) => printDoc("", "", l.map((x, i) => `<div class="${i ? "pbreak" : ""}">${fiche(x)}</div>`).join(""), { ...S.soc, cachet: null }, false, true);
   const bindRows = () => $$("#avs-det tbody tr[data-id]").forEach((tr) => tr.onclick = () => {
     const x = list.find((o) => o.e.id === tr.dataset.id);
-    modal({ title: `Avancement salaire — ${x.e.compte} ${x.e.nom}`, body: avsFiche(x, { sub: `${esc(x.e.compte)} — ${esc(x.e.nom)} — ${moisTxt}`, indiv: true }),
+    modal({ title: `Avancement sur salaire — ${x.e.compte} ${x.e.nom}`, wide: true, body: `<div class="avs-card" style="width:auto">${fiche(x)}</div>`,
       buttons: [{ label: "Grand livre", onClick: () => { viewGL({ cpt: x.e.compte, run: true }); } }, { label: "Fermer" },
-        { label: "🖨 Imprimer", cls: "primary", onClick: () => { printDoc("", "", avsFiche(x, { sub: `Compte ${esc(x.e.compte)} — ${esc(x.e.nom)} — ${moisTxt}`, indiv: true })); return false; } }] });
+        { label: "🖨 Imprimer la fiche", cls: "primary", onClick: () => { printFiches([x]); return false; } }] });
   });
   $("#avs-q").oninput = (ev) => { const q = ev.target.value.trim().toLowerCase();
     $("#avs-det").innerHTML = detail(list.filter((x) => !q || String(x.e.compte).toLowerCase().startsWith(q) || x.e.nom.toLowerCase().includes(q))); bindRows(); };
   bindRows();
-  $("#avs-p").onclick = () => printDoc("", "", avsFiche(tot, { sub: `Mois de ${moisTxt.toLowerCase()} — ${list.length} employé(s)` }));
+  $("#avs-p").onclick = () => printDoc("", "", recap(), { ...S.soc, cachet: null }, false, true);
   $("#avs-pdet").onclick = () => printDoc("Avancement salaire — détail par employé", moisTxt, detail(list).replace(/ class="click"/g, ""));
-  $("#avs-pind").onclick = () => {
-    if (!list.length) return toast("Aucun employé à imprimer ce mois-ci", "err");
-    const body = list.map((x, i) => `<div class="${i ? "pbreak" : ""}">${i ? printHead() : ""}${avsFiche(x, { sub: `Compte ${esc(x.e.compte)} — ${esc(x.e.nom)} — ${moisTxt}`, indiv: true, cachet: S.soc.cachet })}</div>`).join("");
-    printDoc("", "", body, { ...S.soc, cachet: null });
-  };
+  $("#avs-pind").onclick = () => list.length ? printFiches(list) : toast("Aucun employé à imprimer ce mois-ci", "err");
   $("#avs-xls").onclick = () => exportXlsx(`${S.soc.code}_avancement_salaire_${y}-${pad(m)}.xlsx`, `Avancement ${pad(m)}-${y}`, [
     ["AVANCEMENT SALAIRE — " + moisTxt], [],
-    ...AVS_LIGNES.map((x) => [x.l, r2(tot[x.k])]), ["RESTANT SALAIRE", tot.rest], [],
-    ["Compte", "Nom / Prénoms", "Salaire", "Avance", "Absence", "Vente (Selya)", "Crédit", "Restant"],
-    ...list.map((x) => [x.e.compte, x.e.nom, r2(x.sal), r2(x.av), r2(x.abs), r2(x.vte), r2(x.cre), x.rest])]);
+    ...AVS_LIGNES.map((x) => [x.l, r2(tot[x.k])]), ["Net à payer (restant salaire)", tot.rest], [],
+    ["Compte", "Nom / Prénoms", "Salaire", "Avance", "Absence", "Jours d'absence", "Vente (Selya)", "Crédit", "Reste dû crédit", "Net à payer"],
+    ...list.map((x) => [x.e.compte, x.e.nom, r2(x.sal), r2(x.av), r2(x.abs), r2(x.jAbs), r2(x.vte), r2(x.cre), credReste[x.e.id] ?? null, x.rest])]);
 }
 /* saisie rapide : avance ou vente (Selya) */
 function dlgMouvement(kind, pre) {
@@ -1550,10 +1630,10 @@ function printHead(soc = S.soc) {
       <div class="soc"><b>${esc(soc.nom)}</b><br>${lines.map(esc).join("<br>")}</div>
       <div class="when">Le : ${now.toLocaleDateString("fr-FR")}<br>à : ${now.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</div></div>`;
 }
-function printDoc(title, sub, body, soc = S.soc, landscape = false) {
+function printDoc(title, sub, body, soc = S.soc, landscape = false, noHead = false) {
   $("#print-root").classList.toggle("landscape", !!landscape);
   $("#print-root").innerHTML = `
-    ${printHead(soc)}
+    ${noHead ? "" : printHead(soc)}
     ${title ? `<div class="p-title">${esc(title)}</div>` : ""}${sub ? `<div class="p-sub">${sub}</div>` : ""}
     ${body}
     ${soc.cachet ? `<div class="p-cachet"><img src="${soc.cachet}" alt=""></div>` : ""}

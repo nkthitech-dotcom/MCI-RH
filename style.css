@@ -293,26 +293,51 @@ table.grid.mini tbody tr:nth-child(odd){background:#fafbfd}
 .crtab tbody tr.click{cursor:pointer}
 .crtab tbody tr.click:hover td{background:#eaf2fd}
 
-/* avancement salaire (fiche comme le modèle papier) */
+/* avancement salaire — fiche professionnelle */
 .avs-wrap{display:flex;flex-direction:column;gap:12px;align-items:stretch}
-.avs-card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:18px 16px;width:620px;max-width:100%;align-self:center}
-.avs{font-family:Arial,Helvetica,sans-serif;color:#000}
-.avs-date{margin-left:auto;width:fit-content;border:1px solid #000;padding:4px 14px;font-size:15px}
-.avs-title{background:#ffff00;border-left:2px solid #000;text-align:center;font-weight:800;font-size:22px;padding:4px;margin:14px 0 6px;letter-spacing:.02em}
-.avs-sub{text-align:center;font-size:13px;margin-bottom:10px}
-.avs-t{width:100%;border-collapse:collapse}
-.avs-t td{border:1px solid #000;padding:5px 8px;font-size:14px}
-.avs-t td.l{font-weight:800;text-align:center;width:58%}
-.avs-t td.l.red{color:#c00000}
-.avs-t td.l.green{color:#00b050}
-.avs-t td.v{text-align:right;font-variant-numeric:tabular-nums;font-weight:600;width:28%}
-.avs-t td.u{font-weight:800;text-align:center}
-.avs-t tr.rest td{border-width:2px;font-size:15px}
-.avs-t tr.rest td.v{background:#ffff00}
-.avs-t td.v.neg{color:#c00000}
-.avs-sign{margin:26px 0 0 55%;font-style:italic;font-weight:700;font-size:15px}
-.avs-sign img{max-height:110px;max-width:200px;margin-top:8px}
+.avs-card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:26px 28px;width:820px;max-width:100%;align-self:center;box-shadow:0 6px 22px rgba(20,40,80,.07)}
+.fp{font-family:"Segoe UI",Arial,Helvetica,sans-serif;color:#1c2430;background:#fff}
+.fp-top{display:flex;justify-content:space-between;gap:18px;align-items:flex-start;border-bottom:3px solid #1f3a68;padding-bottom:14px}
+.fp-soc{display:flex;gap:12px;align-items:center;min-width:0}
+.fp-soc img{max-height:66px;max-width:150px}
+.fp-mark{width:52px;height:52px;border-radius:10px;background:#1f3a68;color:#fff;font-weight:800;display:grid;place-items:center;box-shadow:inset 0 -5px 0 #c8932e;flex-shrink:0}
+.fp-soc b{font-size:16px;color:#1f3a68}
+.fp-soc small{color:#5d6b7e;font-size:11.5px;line-height:1.5}
+.fp-doc{text-align:right;flex-shrink:0}
+.fp-title{display:inline-block;background:#1f3a68;color:#fff;font-weight:800;letter-spacing:.06em;padding:9px 16px;border-radius:4px;font-size:16px;text-align:left}
+.fp-title span{display:block;font-size:10.5px;font-weight:600;letter-spacing:.08em;color:#f0cf8a;text-transform:uppercase;margin-top:2px}
+.fp-meta{margin:8px 0 0 auto;border-collapse:collapse;font-size:12.5px}
+.fp-meta td{padding:2px 0 2px 14px}
+.fp-meta td:first-child{color:#5d6b7e;text-align:right}
+.fp-meta td:last-child{font-weight:700;text-align:right;font-variant-numeric:tabular-nums}
+.fp-emp{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 18px;background:#f5f7fb;border:1px solid #dde3ee;border-left:4px solid #c8932e;border-radius:6px;padding:12px 16px;margin:16px 0}
+.fp-emp .w2{grid-column:span 2}
+.fp-emp span{display:block;color:#6a7689;font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;margin-bottom:2px}
+.fp-emp b{font-size:13.5px}
+.fp-t{width:100%;border-collapse:collapse;font-size:13px}
+.fp-t th{background:#1f3a68;color:#fff;text-align:left;padding:8px 10px;font-weight:600;font-size:12px;letter-spacing:.02em}
+.fp-t th.n,.fp-t td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.fp-t td{padding:9px 10px;border-bottom:1px solid #e3e8f0}
+.fp-t tbody tr:nth-child(even) td{background:#fafbfd}
+.fp-t td.det{color:#5d6b7e;font-size:12px}
+.fp-t tr.abs td:first-child{color:#b3261e;font-weight:600}
+.fp-t tr.vte td:first-child{color:#16794c;font-weight:600}
+.fp-t tfoot td{font-weight:700;background:#eef2f8;border-top:2px solid #1f3a68;border-bottom:0}
+.fp-net{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:14px;background:#1f3a68;color:#fff;border-radius:6px;padding:13px 18px;box-shadow:inset 6px 0 0 #c8932e}
+.fp-net span{font-weight:700;letter-spacing:.05em;font-size:13px}
+.fp-net b{font-size:23px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.fp-net.neg{background:#b3261e;box-shadow:none}
+.fp-words{margin-top:10px;font-size:12.5px;font-style:italic;border:1px dashed #b8c2d3;border-radius:6px;padding:9px 12px;background:#fcfcfd}
+.fp-words b{font-style:normal}
+.fp-sign{display:grid;grid-template-columns:1fr 1fr;gap:40px;margin-top:26px}
+.fp-sign .lab{font-weight:700;font-size:13px}
+.fp-sign .sub{font-size:11px;color:#6a7689}
+.fp-sign .box{height:72px;border-bottom:1px solid #9aa6b6;margin-top:6px}
+.fp-sign .right{text-align:right}
+.fp-sign img{max-height:120px;max-width:220px}
+.fp-foot{margin-top:22px;font-size:10px;color:#8a95a6;text-align:center;border-top:1px solid #e3e8f0;padding-top:6px}
 .avs-d tfoot td{font-weight:700}
+@media (max-width:700px){.avs-card{padding:14px}.fp-top{flex-direction:column}.fp-doc{text-align:left}.fp-meta{margin-left:0}.fp-emp{grid-template-columns:1fr 1fr}.fp-sign{gap:16px}}
 
 /* impression */
 #print-root{display:none}
@@ -345,9 +370,12 @@ table.grid.mini tbody tr:nth-child(odd){background:#fafbfd}
   #print-root .acc-title{font-weight:700;margin:10px 0 3px}
   #print-root .acc-block.break{page-break-before:always}
   #print-root .pbreak{page-break-before:always}
-  #print-root .avs{max-width:170mm;margin:8mm auto 0}
-  #print-root .avs-t td{border:1px solid #000!important;font-size:11pt;padding:5px 8px}
-  #print-root .avs-title,#print-root .avs-t tr.rest td.v{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #print-root .fp{max-width:182mm;margin:0 auto;font-family:"Segoe UI",Arial,sans-serif}
+  #print-root .fp *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #print-root .fp-t th,#print-root .fp-t td{border:0!important;border-bottom:1px solid #d6dde8!important;font-size:10pt;padding:6px 8px}
+  #print-root .fp-t th{background:#1f3a68!important;color:#fff;border-bottom:0!important}
+  #print-root .fp-t tfoot td{border-top:2px solid #1f3a68!important;background:#eef2f8!important}
+  #print-root .fp-meta td{border:0!important;padding:1px 0 1px 12px;font-size:9.5pt}
   .p-cachet{display:flex;justify-content:flex-end;margin-top:18px;page-break-inside:avoid}
   .p-cachet img{max-height:120px;max-width:220px}
   .p-foot{position:fixed;bottom:-18mm;left:0;right:0;text-align:center}
