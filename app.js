@@ -812,9 +812,9 @@ function empListeFiche(list, { filtre = "", inactifs = false } = {}) {
       <div><span>Masse salariale mensuelle</span><b>${fmt0(total)} ${cur}</b></div>
       <div><span>Salaire moyen</span><b>${fmt0(moy)} ${cur}</b></div>
     </div>
-    <table class="fp-t fp-emps"><thead><tr><th class="n">N°</th><th>Compte</th><th>Nom et prénom</th><th>Poste</th><th>Embauche</th><th class="n">Salaire de base (${cur})</th></tr></thead>
+    <table class="fp-t fp-emps"><thead><tr><th class="n">N°</th><th>Compte</th><th>Nom et prénom</th><th>Poste</th><th>Téléphone</th><th class="n">Salaire de base (${cur})</th></tr></thead>
       <tbody>${list.map((e, i) => `<tr><td class="n">${i + 1}</td><td class="cpt">${esc(e.compte)}</td><td>${esc(e.nom)}${e.actif ? "" : " <i>(inactif)</i>"}</td><td>${esc(e.poste || "")}</td>
-        <td>${e.date_embauche ? dfr(e.date_embauche) : ""}</td><td class="n">${+e.salaire_base ? fmt0(+e.salaire_base) : "—"}</td></tr>`).join("")}</tbody>
+        <td class="tel">${esc(e.telephone || "")}</td><td class="n">${+e.salaire_base ? fmt0(+e.salaire_base) : "—"}</td></tr>`).join("")}</tbody>
       <tfoot><tr><td></td><td colspan="4">TOTAL — ${list.length} employé${list.length > 1 ? "s" : ""}</td><td class="n">${fmt0(total)}</td></tr></tfoot></table>
     <div class="fp-end">
       <div class="fp-net"><span>MASSE SALARIALE MENSUELLE</span><b>${fmt0(total)} ${cur}</b></div>
@@ -1850,7 +1850,7 @@ function printDoc(title, sub, body, soc = S.soc, landscape = false, noHead = fal
     ${title ? `<div class="p-title">${esc(title)}</div>` : ""}${sub ? `<div class="p-sub">${sub}</div>` : ""}
     ${body}
     ${soc.cachet ? `<div class="p-cachet"><img src="${soc.cachet}" alt=""></div>` : ""}
-    <div class="p-foot">${soc.pied_page ? `<img src="${soc.pied_page}" alt="">` : ""}</div>`;
+    ${soc.pied_page ? `<div class="p-foot"><img src="${soc.pied_page}" alt=""></div>` : ""}`;   // pas de bloc vide : il ajoutait une page blanche
   setTimeout(() => IN_APP ? window.AndroidApp.print(title || "Avancement salaire") : window.print(), 250);
 }
 

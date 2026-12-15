@@ -308,6 +308,7 @@ table.grid.mini tbody tr:nth-child(odd){background:#fafbfd}
 .fp-end{break-inside:avoid}
 .fp-emps tfoot{display:table-row-group}
 .fp-emps th{white-space:nowrap}
+.fp-emps td.tel{white-space:nowrap}
 .fp-net.ok{background:#16794c;box-shadow:none}
 .fp-emp b.pos{color:#16794c}
 .fp-t.ech td{padding:6px 10px}
