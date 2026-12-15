@@ -75,11 +75,31 @@ async function fetchAll(build) {
   return out;
 }
 
-async function callAdmin(body) {
+/* session fermée ailleurs (déconnexion sur un autre appareil, mot de passe changé…) */
+const sessionFermee = (e) => e && (e.status === 401 || e.status === 403 || e.code === "session_not_found" || /session/i.test(e.message || ""));
+async function sessionOk() {
+  const { error } = await sb.auth.getUser();
+  if (!error) return true;
+  if (!sessionFermee(error)) return true;           // problème réseau : on ne déconnecte pas
+  const { error: re } = await sb.auth.refreshSession();
+  return !re;
+}
+async function sessionPerdue() {
+  try { await sb.auth.signOut({ scope: "local" }); } catch (_) {}
+  $$(".modal-bg").forEach((m) => m.remove());
+  show("login");
+  $("#lg-msg").textContent = "Votre session a été fermée (déconnexion sur un autre appareil ou mot de passe changé). Reconnectez-vous.";
+}
+async function callAdmin(body, retry = true) {
   const { data, error } = await sb.functions.invoke("rh-admin", { body });
   if (error) {
-    let m = error.message;
+    let m = error.message; const st = error.context?.status;
     try { const j = await error.context.json(); m = j.error || m; } catch (_) {}
+    if (st === 401) {
+      if (retry && await sessionOk()) return callAdmin(body, false);
+      await sessionPerdue();
+      throw new Error("Session fermée : reconnectez-vous puis recommencez.");
+    }
     throw new Error(m);
   }
   if (data?.error) throw new Error(data.error);
@@ -133,7 +153,7 @@ $("#login-form").addEventListener("submit", async (e) => {
   boot();
 });
 
-async function logout() { await sb.auth.signOut(); location.reload(); }
+async function logout() { await sb.auth.signOut({ scope: "local" }); location.reload(); }
 
 async function boot() {
   const { data: { session } } = await sb.auth.getSession();
@@ -144,13 +164,13 @@ async function boot() {
   if (!m) {
     show("login");
     $("#lg-msg").textContent = "Ce compte n'a pas d'accès à la gestion des employés.";
-    await sb.auth.signOut();
+    await sb.auth.signOut({ scope: "local" });
     return;
   }
   if (m.actif === false) {
     show("login");
     $("#lg-msg").textContent = "Ce compte est désactivé. Contactez l'administrateur.";
-    await sb.auth.signOut();
+    await sb.auth.signOut({ scope: "local" });
     return;
   }
   S.membre = m;
@@ -1942,6 +1962,7 @@ async function viewParametres(tab = "users") {
     <div id="p-body"><div class="empty">Chargement…</div></div>`;
   $$("[data-tab]").forEach((b) => b.onclick = () => viewParametres(b.dataset.tab));
   $("[data-pact=info]").onclick = dlgInfo; $("[data-pact=journaux]").onclick = dlgJournaux;
+  sessionOk().then((ok) => { if (!ok) sessionPerdue(); });
   if (tab === "emps") return paramEmployes();
   const { data, error } = await sb.from("rh_membres").select("*").neq("role", "employe").order("created_at");
   if (error) return fail(error);
