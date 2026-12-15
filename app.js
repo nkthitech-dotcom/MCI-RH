@@ -409,6 +409,15 @@ function hbars(items, { color = "#2c4f8a", empty = "Aucune donnée", click } = {
     <div class="hb-t"><div class="hb-b" style="width:${Math.max(1.5, 100 * x.v / max)}%;background:${color}"></div></div>
     <div class="hb-v">${x.vtxt}</div></div>`).join("")}</div>`;
 }
+const ICO = {
+  users: '<svg viewBox="0 0 24 24"><path d="M16 11a4 4 0 1 0-8 0 4 4 0 0 0 8 0zM3 21a9 9 0 0 1 18 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  wallet: '<svg viewBox="0 0 24 24"><path d="M3 7h15a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7zm0 0V6a2 2 0 0 1 2-2h11M16 14h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  cash: '<svg viewBox="0 0 24 24"><path d="M2 7h20v10H2zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 12h.01M18 12h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  cal: '<svg viewBox="0 0 24 24"><path d="M4 6h16v14H4zM4 10h16M8 3v5M16 3v5M9 15l2 2 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  cart: '<svg viewBox="0 0 24 24"><path d="M3 4h2l2.5 11h11L21 8H6.2M10 20h.01M17 20h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  net: '<svg viewBox="0 0 24 24"><path d="M12 3v18M17 7.5C17 5.6 14.8 4 12 4S7 5.6 7 7.5 9.2 11 12 11s5 1.6 5 3.5S14.8 18 12 18s-5-1.6-5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  book: '<svg viewBox="0 0 24 24"><path d="M4 4h11a3 3 0 0 1 3 3v13H7a3 3 0 0 1-3-3V4zm0 13a3 3 0 0 1 3-3h11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>'
+};
 async function viewDashboard(per) {
   if (isAbs()) return viewSaisie();
   setView("dash", () => viewDashboard(S.dashPer));
@@ -418,86 +427,110 @@ async function viewDashboard(per) {
   const mSel = per === "all" ? null : +per;
   const d1 = mSel ? iso(y, mSel, 1) : iso(y, 1, 1), d2 = mSel ? iso(y, mSel, lastDay(y, mSel)) : iso(y, 12, 31);
   const perLabel = mSel ? `${MOIS[mSel - 1]} ${y}` : `Exercice ${y}`;
+  const cur = esc(S.soc.devise || "MRU");
   $("#main").innerHTML = `<div class="dash">
-    <div class="view-head"><h2>📊 Tableau de bord</h2><span class="sub">${esc(S.soc.code)} — ${esc(S.soc.nom)}</span><span class="grow"></span>
-      <label class="inline">Période <select id="dsh-per"><option value="all">Exercice ${y} entier</option>${MOIS.map((m, i) => `<option value="${i + 1}" ${mSel === i + 1 ? "selected" : ""}>${m} ${y}</option>`).join("")}</select></label>
-      <button class="btn" id="dsh-ref" title="Actualiser">⟳</button></div>
+    <div class="dh">
+      <div><div class="dh-t">Tableau de bord</div><div class="dh-s">${esc(S.soc.nom)} · situation au ${dfr(d2 < iso(t.getFullYear(), t.getMonth() + 1, t.getDate()) ? d2 : iso(t.getFullYear(), t.getMonth() + 1, t.getDate()))}</div></div>
+      <div class="dh-r"><label class="inline">Période <select id="dsh-per"><option value="all">Exercice ${y}</option>${MOIS.map((m, i) => `<option value="${i + 1}" ${mSel === i + 1 ? "selected" : ""}>${m} ${y}</option>`).join("")}</select></label>
+        <button class="btn" id="dsh-ref" title="Actualiser">⟳ Actualiser</button></div>
+    </div>
+    <div class="qa">
+      <span class="qa-l">Accès rapide</span>
+      <button class="qa-b" data-q="gl">${ICO.book}Grand livre</button>
+      <button class="qa-b" data-q="fabs">${ICO.cal}Fiche des absences</button>
+      <button class="qa-b" data-q="avs">${ICO.net}Avancement salaire</button>
+      <button class="qa-b" data-q="cred">${ICO.wallet}Liste des crédits</button>
+      <span class="grow"></span>
+      <button class="qa-b add rw" data-q="+abs">+ Absence</button>
+      <button class="qa-b add rw" data-q="+av">+ Avance</button>
+      <button class="qa-b add rw" data-q="+vte">+ Vente</button>
+    </div>
     <div id="dsh-body"><div class="empty">Calcul du tableau de bord…</div></div></div>
     <div id="dsh-tip" class="dsh-tip hidden"></div>`;
   $("#dsh-per").value = per === "all" ? "all" : String(mSel);
   $("#dsh-per").onchange = (e) => viewDashboard(e.target.value === "all" ? "all" : +e.target.value);
   $("#dsh-ref").onclick = () => viewDashboard(S.dashPer);
+  $$(".qa-b").forEach((b) => b.onclick = () => ({ gl: () => viewGL(), fabs: viewAbsences, avs: () => viewAvancement(mSel || undefined), cred: viewCredits,
+    "+abs": () => dlgAbsence(), "+av": () => dlgMouvement("avance"), "+vte": () => dlgMouvement("vente") })[b.dataset.q]());
 
   let rows, bal;
   try {
     [rows, bal] = await Promise.all([
-      fetchAll(() => sb.from("rh_ecritures").select("id,journal_id,employe_id,date,piece,libelle,jours,debit,credit,created_at").eq("societe_id", S.soc.id).gte("date", iso(y, 1, 1)).lte("date", iso(y, 12, 31)).order("date")),
+      fetchAll(() => sb.from("rh_ecritures").select("id,journal_id,employe_id,date,piece,libelle,jours,debit,credit").eq("societe_id", S.soc.id).gte("date", iso(y, 1, 1)).lte("date", iso(y, 12, 31)).order("date")),
       sb.rpc("rh_balance", { soc: S.soc.id, d1: iso(y, 1, 1), d2, journaux: null }).then((r) => { if (r.error) throw r.error; return r.data; })
     ]);
   } catch (e) { $("#dsh-body").innerHTML = `<div class="empty">Impossible de charger les données.</div>`; return fail(e); }
 
-  const isAbsRow = (r) => (jById(r.journal_id)?.code || "").toUpperCase() === "ABS" || /^ABS/i.test(r.piece || "");
   const inPer = rows.filter((r) => r.date >= d1 && r.date <= d2);
-  const debitP = inPer.filter((r) => !isAbsRow(r)).reduce((s, r) => s + +r.debit, 0);
-  const creditP = inPer.filter((r) => !isAbsRow(r)).reduce((s, r) => s + +r.credit, 0);
-  const absP = inPer.filter(isAbsRow);
-  const absJ = absP.reduce((s, r) => s + (r.jours != null ? +r.jours : 0), 0), absM = absP.reduce((s, r) => s + +r.debit + +r.credit, 0);
+  const { tot, by } = avsCalc(inPer);
   const actifs = S.employes.filter((e) => e.actif), masse = actifs.reduce((s, e) => s + +e.salaire_base, 0);
-  const soldes = bal.map((b) => ({ id: b.employe_id, compte: b.compte, nom: b.nom, s: +b.anterieur + +b.mvt_debit - +b.mvt_credit }));
-  const aPayer = soldes.filter((x) => x.s > 0.004), trop = soldes.filter((x) => x.s < -0.004);
-  const totPayer = aPayer.reduce((s, x) => s + x.s, 0), totTrop = trop.reduce((s, x) => s - x.s, 0);
-  const cur = esc(S.soc.devise || "MRU");
+  // par mois (exercice) : absences, avances, ventes
+  const months = MOIS.map(() => ({ abs: 0, jours: 0, nAbs: 0, av: 0, nAv: 0, vte: 0, nVte: 0 }));
+  rows.forEach((r) => { const k = avsCat(r), m = months[+r.date.slice(5, 7) - 1], v = +r.credit - +r.debit;
+    if (k === "abs") { m.abs += v; m.nAbs++; m.jours += r.jours != null ? +r.jours : 0; }
+    if (k === "av") { m.av += v; m.nAv++; }
+    if (k === "vte") { m.vte += v; m.nVte++; } });
+  const perEmp = Object.entries(by).map(([id, v]) => ({ e: empById(id), ...v })).filter((x) => x.e);
+  const absTop = perEmp.filter((x) => x.nAbs).sort((a, b) => b.jAbs - a.jAbs || b.abs - a.abs).slice(0, 8);
+  const avTop = perEmp.filter((x) => x.av).sort((a, b) => b.av - a.av).slice(0, 8);
+  const vteTop = perEmp.filter((x) => x.vte).sort((a, b) => b.vte - a.vte).slice(0, 8);
+  const soldes = {}; bal.forEach((b) => soldes[b.employe_id] = +b.anterieur + +b.mvt_debit - +b.mvt_credit);
+  const jtxt = (j) => String(r2(j)).replace(".", ",");
 
-  const months = MOIS.map((_, i) => ({ debit: 0, credit: 0, jours: 0, nb: 0, abs: 0 }));
-  rows.forEach((r) => { const m = months[+r.date.slice(5, 7) - 1];
-    if (isAbsRow(r)) { m.nb++; m.jours += r.jours != null ? +r.jours : 0; m.abs += +r.debit + +r.credit; }
-    else { m.debit += +r.debit; m.credit += +r.credit; } });
-  const S2 = [{ key: "debit", name: "Salaires et droits (débit)", color: "#257de0" }, { key: "credit", name: "Avances et versements (crédit)", color: "#f47230" }];
+  const tile = (go, ico, cls, label, val, sub) => `<button class="kt ${cls}" data-go="${go}"><span class="kt-i">${ico}</span><span class="kt-b"><span class="kt-l">${label}</span><span class="kt-v">${val}</span><span class="kt-s">${sub}</span></span></button>`;
+  const panel = (id, title, sub, link, inner) => `<section class="pn" id="${id}"><div class="pn-h"><div><h3>${title}</h3><span>${sub}</span></div>${link ? `<button class="pn-a" data-go="${link}">Voir tout →</button>` : ""}</div><div class="pn-b">${inner}</div></section>`;
+  const miniTable = (head, rowsHtml, empty) => rowsHtml ? `<table class="pt"><thead><tr>${head.map((h, i) => `<th class="${i > 1 ? "n" : ""}">${h}</th>`).join("")}</tr></thead><tbody>${rowsHtml}</tbody></table>` : `<div class="pn-empty">${empty}</div>`;
 
-  const byJ = {}; inPer.forEach((r) => { (byJ[r.journal_id] ||= { d: 0, c: 0, n: 0 }); byJ[r.journal_id].d += +r.debit; byJ[r.journal_id].c += +r.credit; byJ[r.journal_id].n++; });
-  const jItems = S.journaux.filter((j) => byJ[j.id]).map((j) => ({ label: esc(j.nom), v: byJ[j.id].d + byJ[j.id].c,
-    vtxt: kfmt(byJ[j.id].d + byJ[j.id].c), tip: `${j.nom} — ${byJ[j.id].n} écriture(s)\nDébit : ${fmt0(byJ[j.id].d)}\nCrédit : ${fmt0(byJ[j.id].c)}` })).sort((a, b) => b.v - a.v);
-  const top = aPayer.sort((a, b) => b.s - a.s).slice(0, 8);
-  const absEmp = {}; absP.forEach((r) => { (absEmp[r.employe_id] ||= { j: 0, n: 0, m: 0 }); absEmp[r.employe_id].j += r.jours != null ? +r.jours : 0; absEmp[r.employe_id].n++; absEmp[r.employe_id].m += +r.debit + +r.credit; });
-  const absTop = Object.entries(absEmp).map(([id, v]) => ({ e: empById(id), ...v })).filter((x) => x.e).sort((a, b) => b.j - a.j || b.n - a.n).slice(0, 6);
-  const last = [...rows].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 8);
-
-  const tile = (go, ico, label, val, sub, cls = "") => `<button class="tile ${cls}" data-go="${go}"><span class="t-ico">${ico}</span><span class="t-l">${label}</span><span class="t-v">${val}</span><span class="t-s">${sub}</span></button>`;
   $("#dsh-body").innerHTML = `
-    <div class="tiles">
-      ${tile("employes", "👥", "Employés actifs", nfmt(actifs.length), `${S.employes.length - actifs.length} inactif(s) · ${S.employes.filter((e) => e.user_id).length} avec accès`)}
-      ${tile("employes", "💼", "Masse salariale mensuelle", `${nfmt(masse)} <small>${cur}</small>`, "Somme des salaires de base actifs")}
-      ${tile("v-journal", "⬆️", `Salaires et droits — ${perLabel}`, `${nfmt(debitP)} <small>${cur}</small>`, "Total des débits (hors absences)")}
-      ${tile("v-journal", "⬇️", `Avances et versements — ${perLabel}`, `${nfmt(creditP)} <small>${cur}</small>`, "Total des crédits (hors absences)")}
-      ${tile("v-balance", "💰", `Reste à payer au ${dfr(d2)}`, `${nfmt(totPayer)} <small>${cur}</small>`, `${aPayer.length} employé(s) · trop-perçu ${nfmt(totTrop)} (${trop.length})`, "main")}
-      ${tile("v-abs", "🗓", `Absences — ${perLabel}`, `${String(r2(absJ)).replace(".", ",")} <small>jour(s)</small>`, `${absP.length} absence(s) · retenues ${nfmt(absM)} ${cur}`)}
+    <div class="kts">
+      ${tile("employes", ICO.users, "c1", "Employés actifs", nfmt(actifs.length), `${S.employes.length - actifs.length} inactif(s) · ${S.employes.filter((e) => e.user_id).length} avec accès`)}
+      ${tile("employes", ICO.wallet, "c2", "Masse salariale mensuelle", `${nfmt(masse)} <small>${cur}</small>`, `Salaires de ${perLabel.toLowerCase()} : ${nfmt(tot.sal)}`)}
+      ${tile("j-av", ICO.cash, "c3", `Avances — ${perLabel}`, `${nfmt(tot.av)} <small>${cur}</small>`, `${tot.nAv} opération(s)`)}
+      ${tile("v-abs", ICO.cal, "c4", `Absences — ${perLabel}`, `${jtxt(tot.jAbs)} <small>jour(s)</small>`, `${tot.nAbs} absence(s) · ${nfmt(tot.abs)} ${cur} retenus`)}
+      ${tile("j-vte", ICO.cart, "c5", `Ventes (Selya) — ${perLabel}`, `${nfmt(tot.vte)} <small>${cur}</small>`, `${tot.nVte} achat(s)`)}
+      ${tile("avs", ICO.net, "main", `Net à payer — ${perLabel}`, `${nfmt(tot.rest)} <small>${cur}</small>`, `Après avances, absences, ventes et crédits (${nfmt(tot.cre)})`)}
     </div>
-    <div class="dgrid">
-      <section class="dcard wide"><div class="dc-h"><h3>Mouvements par mois — ${y}</h3>${legend(S2)}</div>
-        ${monthChart({ W: window.innerWidth < 700 ? 460 : 1100, H: window.innerWidth < 700 ? 240 : 250, data: months, series: S2, sel: mSel, tip: (d, i) => `${MOIS[i]} ${y}\nSalaires et droits : ${fmt0(d.debit)}\nAvances et versements : ${fmt0(d.credit)}\nÉcart : ${fmt0(d.debit - d.credit)}` })}
-        <details class="dc-tbl"><summary>Voir le tableau</summary><div class="grid-wrap" style="max-height:none"><table class="grid"><thead><tr><th>Mois</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Écart</th><th class="num">Jours d'absence</th></tr></thead><tbody>
-          ${months.map((d, i) => `<tr><td>${MOIS[i]}</td><td class="num">${fmt(d.debit)}</td><td class="num">${fmt(d.credit)}</td><td class="num">${fmt(d.debit - d.credit)}</td><td class="num">${d.jours ? String(r2(d.jours)).replace(".", ",") : ""}</td></tr>`).join("")}
-        </tbody></table></div></details></section>
-      <section class="dcard"><div class="dc-h"><h3>Reste à payer — les plus élevés</h3><span class="sub">au ${dfr(d2)}</span></div>
-        ${hbars(top.map((x) => ({ label: `<b>${esc(x.compte)}</b> ${esc(x.nom)}`, v: x.s, vtxt: nfmt(x.s), tip: `${x.compte} — ${x.nom}\nReste à payer : ${fmt0(x.s)} ${S.soc.devise || ""}\nCliquez pour le grand livre`, id: x.id })), { color: "#257de0", empty: "Aucun montant à payer", click: true })}</section>
-      <section class="dcard"><div class="dc-h"><h3>Jours d'absence par mois</h3><span class="sub">${y}</span></div>
-        ${monthChart({ W: window.innerWidth < 700 ? 460 : 540, H: 220, data: months, series: [{ key: "jours", name: "Jours", color: "#2c4f8a" }], sel: mSel, tip: (d, i) => `${MOIS[i]} ${y}\n${String(r2(d.jours)).replace(".", ",")} jour(s) — ${d.nb} absence(s)\nRetenues : ${fmt0(d.abs)}` })}</section>
-      <section class="dcard"><div class="dc-h"><h3>Employés les plus absents</h3><span class="sub">${perLabel}</span></div>
-        ${hbars(absTop.map((x) => ({ label: `<b>${esc(x.e.compte)}</b> ${esc(x.e.nom)}`, v: x.j || x.n, vtxt: `${String(r2(x.j)).replace(".", ",")} j`, tip: `${x.e.nom}\n${x.n} absence(s), ${String(r2(x.j)).replace(".", ",")} jour(s)\nRetenues : ${fmt0(x.m)}`, id: x.e.id })), { color: "#2c4f8a", empty: "Aucune absence sur la période", click: true })}</section>
-      <section class="dcard"><div class="dc-h"><h3>Montants par journal</h3><span class="sub">${perLabel}</span></div>
-        ${hbars(jItems, { color: "#2c4f8a", empty: "Aucun mouvement sur la période" })}</section>
-      <section class="dcard"><div class="dc-h"><h3>Dernières saisies</h3></div>
-        ${last.length ? `<table class="grid mini"><tbody>${last.map((r) => { const e = empById(r.employe_id); const v = +r.debit ? fmt0(+r.debit) : +r.credit ? "−" + fmt0(+r.credit) : (r.jours != null ? r.jours + " j" : "");
-          return `<tr><td>${dfr(r.date)}</td><td><span class="tag">${esc(jById(r.journal_id)?.code)}</span></td><td>${esc(e?.nom || "")}<br><small class="sub">${esc(r.piece || "")} ${esc(r.libelle || "")}</small></td><td class="num">${v}</td></tr>`; }).join("")}</tbody></table>` : `<div class="empty">Aucune saisie</div>`}</section>
+    <div class="pns">
+      ${panel("p-abs", "Absences", `Jours d'absence par mois — ${y}`, "v-abs",
+        monthChart({ W: window.innerWidth < 700 ? 460 : 560, H: 210, data: months.map((m) => ({ ...m, v: m.jours })), series: [{ key: "v", name: "Jours", color: "#2c4f8a" }], sel: mSel,
+          tip: (d, i) => `${MOIS[i]} ${y}\n${jtxt(d.jours)} jour(s) — ${d.nAbs} absence(s)\nRetenues : ${fmt0(d.abs)}` }))}
+      ${panel("p-av", "Avances", `Avances sur salaire par mois — ${y}`, "j-av",
+        monthChart({ W: window.innerWidth < 700 ? 460 : 560, H: 210, data: months.map((m) => ({ ...m, v: m.av })), series: [{ key: "v", name: "Avances", color: "#c8932e" }], sel: mSel,
+          tip: (d, i) => `${MOIS[i]} ${y}\n${fmt0(d.av)} ${S.soc.devise || "MRU"} — ${d.nAv} avance(s)` }))}
+      ${panel("p-fabs", "Fiche des absences", perLabel, "v-abs",
+        miniTable(["Compte", "Nom", "Absences", "Jours", "Retenue"], absTop.map((x) => `<tr class="click" data-cpt="${esc(x.e.compte)}"><td>${esc(x.e.compte)}</td><td>${esc(x.e.nom)}</td><td class="n">${x.nAbs}</td><td class="n">${jtxt(x.jAbs)}</td><td class="n">${fmt0(x.abs)}</td></tr>`).join(""), `Aucune absence en ${perLabel.toLowerCase()}`))}
+      ${panel("p-vte", "Ventes (Selya)", perLabel, "j-vte",
+        miniTable(["Compte", "Nom", "Achats", "Montant"], vteTop.map((x) => `<tr class="click" data-cpt="${esc(x.e.compte)}"><td>${esc(x.e.compte)}</td><td>${esc(x.e.nom)}</td><td class="n">${x.nVte}</td><td class="n">${fmt0(x.vte)}</td></tr>`).join(""), `Aucune vente en ${perLabel.toLowerCase()}`)
+        + (avTop.length ? `<div class="pn-sub">Avances de la période</div>` + miniTable(["Compte", "Nom", "Opérations", "Montant"], avTop.map((x) => `<tr class="click" data-cpt="${esc(x.e.compte)}"><td>${esc(x.e.compte)}</td><td>${esc(x.e.nom)}</td><td class="n">${x.nAv}</td><td class="n">${fmt0(x.av)}</td></tr>`).join(""), "") : ""))}
+      <section class="pn wide" id="p-gl"><div class="pn-h"><div><h3>Grand livre</h3><span>Situation d'un employé — tapez son numéro de compte</span></div><button class="pn-a" data-go="gl">Ouvrir le grand livre →</button></div>
+        <div class="pn-b"><div class="glq"><input id="glq-c" list="dl-glq" placeholder="N° de compte ou nom…" autocomplete="off"><datalist id="dl-glq">${S.employes.map((e) => `<option value="${esc(e.compte)}">${esc(e.nom)}</option>`).join("")}</datalist></div>
+        <div id="glq-out"><div class="pn-empty">Choisissez un employé pour voir son solde et ses derniers mouvements de ${y}.</div></div></div></section>
     </div>`;
 
-  // navigation depuis les tuiles et les barres
-  $$("#dsh-body [data-go]").forEach((b) => b.onclick = () => ({ employes: viewEmployes, "v-journal": viewJournal, "v-balance": () => viewBalance(), "v-abs": viewAbsences })[b.dataset.go]?.());
-  $$("#dsh-body .dcard").forEach((card, ci) => $$(".hb.click", card).forEach((el) => el.onclick = () => {
-    const list = ci === 1 ? top : absTop.map((x) => ({ id: x.e.id })); const it = list[+el.dataset.i]; const e = it && empById(it.id);
-    if (e) viewGL({ cpt: e.compte, run: true });
-  }));
-  // info-bulles
+  // navigation
+  const goJournal = (code) => { const j = S.journaux.find((x) => (x.code || "").toUpperCase() === code); if (j) { S.journal = j; if (mSel) S.mois = mSel; viewSaisie(); } else toast(`Pas de journal « ${code} »`, "err"); };
+  $$("#dsh-body [data-go]").forEach((b) => b.onclick = () => ({ employes: viewEmployes, "v-abs": viewAbsences, avs: () => viewAvancement(mSel || undefined), gl: () => viewGL(),
+    "j-av": () => goJournal("AV"), "j-vte": () => goJournal("VTE") })[b.dataset.go]?.());
+  $$("#dsh-body tr.click[data-cpt]").forEach((tr) => tr.onclick = () => viewGL({ cpt: tr.dataset.cpt, run: true }));
+  // grand livre rapide
+  const glq = () => {
+    const q = $("#glq-c").value.trim(), ql = q.toLowerCase();
+    const e = S.employes.find((x) => x.compte === q) || (q.length > 2 ? S.employes.find((x) => x.nom.toLowerCase().includes(ql)) : null);
+    if (!e) { $("#glq-out").innerHTML = `<div class="pn-empty">${q ? "Aucun employé ne correspond." : `Choisissez un employé pour voir son solde et ses derniers mouvements de ${y}.`}</div>`; return; }
+    const mv = rows.filter((r) => r.employe_id === e.id && r.date <= d2);
+    const s = soldes[e.id] || 0, D = mv.reduce((a, r) => a + +r.debit, 0), C = mv.reduce((a, r) => a + +r.credit, 0);
+    const last = mv.slice(-6).reverse();
+    $("#glq-out").innerHTML = `<div class="glq-card">
+        <div class="glq-id"><b>${esc(e.compte)} — ${esc(e.nom)}</b><span>${[e.poste ? esc(e.poste) : "", +e.salaire_base ? `Salaire de base ${fmt0(+e.salaire_base)} ${cur}` : ""].filter(Boolean).join(" · ")}</span></div>
+        <div class="glq-k"><div><span>Débit ${y}</span><b>${fmt0(D)}</b></div><div><span>Crédit ${y}</span><b>${fmt0(C)}</b></div>
+          <div class="${s < 0 ? "neg" : ""}"><span>Solde au ${dfr(d2)}</span><b>${fmt0(Math.abs(s))} ${s >= 0 ? "D" : "C"}</b></div></div>
+        <button class="btn primary" id="glq-go">Ouvrir son grand livre</button></div>
+      ${miniTable(["Date", "Pièce / libellé", "Journal", "Débit", "Crédit"], last.map((r) => `<tr><td>${dfr(r.date)}</td><td>${esc(r.piece || "")} ${esc(r.libelle || "")}</td><td class="n">${esc(jById(r.journal_id)?.code || "")}</td><td class="n">${fmt(+r.debit)}</td><td class="n">${fmt(+r.credit)}</td></tr>`).join(""), `Aucun mouvement en ${y}`)}`;
+    $("#glq-go").onclick = () => viewGL({ cpt: e.compte, run: true });
+  };
+  $("#glq-c").addEventListener("input", glq);
+  $("#glq-c").addEventListener("keydown", (ev) => { if (ev.key === "Enter") { const e = S.employes.find((x) => x.compte === $("#glq-c").value.trim()); if (e) viewGL({ cpt: e.compte, run: true }); } });
+  // info-bulles des graphiques
   const tipEl = $("#dsh-tip");
   $("#dsh-body").addEventListener("mousemove", (ev) => {
     const tg = ev.target.closest("[data-tip]"); if (!tg || !tg.dataset.tip) return tipEl.classList.add("hidden");
