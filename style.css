@@ -280,17 +280,17 @@ table.grid.mini tbody tr:nth-child(odd){background:#fafbfd}
 
 /* liste des crédits — présentation professionnelle */
 .cr-tiles{grid-template-columns:repeat(4,1fr)}
-.crtab{width:100%;border-collapse:collapse;font-size:12px;background:#fff}
+.crtab{width:100%;border-collapse:collapse;font-size:12px;background:#fff;color:#000}
 .crtab th,.crtab td{border:1px solid #d3dae6;padding:5px 5px;white-space:nowrap}
 .crtab td:nth-child(2){white-space:normal;min-width:150px}
 .crtab thead th{background:#1f3a68;color:#fff;text-align:center;font-weight:600;border-color:#2c4f8a}
 .crtab thead th.m{background:#2c4f8a;font-weight:500;font-size:11.5px}
 .crtab th.band{background:#16305a;color:#f0cf8a;letter-spacing:.06em;font-size:12px}
 .crtab th.gold{background:#c8932e;color:#fff;border-color:#b07f22}
-.crtab td.cpt{color:#5d6b7e;font-variant-numeric:tabular-nums}
+.crtab td.cpt{color:#000;font-variant-numeric:tabular-nums}
 .crtab td.num{text-align:right;font-variant-numeric:tabular-nums}
 .crtab td.strong{font-weight:700}
-.crtab td.hc{color:#8a95a6;font-style:italic}
+.crtab td.hc{color:#000}
 .crtab td.skip{color:#b3261e;text-align:center}
 .crtab tbody tr:nth-child(even) td{background:#fafbfd}
 .crtab td.reste.pos{background:#fdf3e1!important;font-weight:700;color:#1c2430}
@@ -304,7 +304,7 @@ table.grid.mini tbody tr:nth-child(odd){background:#fafbfd}
 .fp-net.ok{background:#16794c;box-shadow:none}
 .fp-emp b.pos{color:#16794c}
 .fp-t.ech td{padding:6px 10px}
-.fp-t.ech tr.prevu td{color:#6a7689;font-style:italic}
+.fp-t.ech tr.prevu td{color:#000}
 .fp-t.ech tr.saut td{color:#b3261e}
 .st{display:inline-block;font-size:11px;padding:1px 8px;border-radius:10px;font-style:normal}
 .st.ok{background:#e3f5ec;color:#16794c}
@@ -413,3 +413,8 @@ body.role-abs .no-abs{display:none!important}
 /* rôle Consultation : lecture seule */
 body.ro .rw{display:none!important}
 body.ro #e-grid tbody tr{cursor:default}
+
+/* Liste des crédits : toutes les écritures en noir */
+.crtab td,.fp-t.ech td{color:#000}
+.crtab td.skip{color:#000}
+.fp-t.ech td.det{color:#000}

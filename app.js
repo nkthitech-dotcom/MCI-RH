@@ -1256,7 +1256,7 @@ function creditEtat(list, y) {
     ${creditTable(list, y)}
     <div class="fp-net"><span>RESTE DÛ PAR LE PERSONNEL</span><b>${fmt0(s.reste)} ${cur}</b></div>
     <div class="fp-words">Arrêté le présent état à la somme de : <b>${enLettres(s.reste)} ouguiya${s.reste >= 2 ? "s" : ""}</b> restant à rembourser.</div>
-    <p class="fp-note">Chiffres en italique gris : retenues effectuées avant la mise en service de l'application. « — » : mois sauté. Les retenues sont inscrites chaque mois dans le compte de l'employé (journal Crédits).</p>
+    <p class="fp-note">« — » : mois sauté. Les retenues sont inscrites chaque mois dans le compte de l'employé (journal Crédits).</p>
     ${fpSign("Le Comptable")}
     <div class="fp-foot">Document généré par Gestion des employés · CRD-${y}-${esc(S.soc.code)}</div>
   </div>`;
@@ -1333,7 +1333,7 @@ async function viewCredits() {
       <button class="btn" id="cr-print">🖨 Imprimer l'état</button>
       <button class="btn primary rw" id="cr-add">+ Nouveau crédit</button></div>
     <div class="report" id="cr-out" style="max-width:none"><div class="empty">Chargement…</div></div>
-    <p class="hint">Chiffres en italique gris : retenues faites avant l'application (historique, non inscrites dans le compte). « — » : mois sauté. Cliquez sur une ligne pour la fiche de crédit et son échéancier.</p>`;
+    <p class="hint">Retenues de janvier à novembre 2026 : historique d'avant l'application (non inscrites dans le compte). « — » : mois sauté. Cliquez sur une ligne pour la fiche de crédit et son échéancier.</p>`;
   await syncCredits();
   let all;
   try { all = await loadCredits(); } catch (e) { $("#cr-out").innerHTML = `<div class="empty">Impossible de charger les crédits.</div>`; return fail(e); }
