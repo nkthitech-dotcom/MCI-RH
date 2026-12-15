@@ -33,8 +33,12 @@ const cmpCompte = (a, b) => String(a.compte).localeCompare(String(b.compte), "fr
 const isManager = () => S.membre && (S.membre.role === "admin" || S.membre.role === "comptable");
 const isAdmin = () => S.membre && S.membre.role === "admin";
 const isAbs = () => S.membre && S.membre.role === "absences";
-const canEdit = () => isManager() || (isAbs() && (S.journal?.code || "").toUpperCase() === "ABS");
+const isAgent = () => S.membre && S.membre.role === "agent";
+const AGENT_JOURNAUX = ["ABS", "AV", "VTE"];
+const canEdit = () => isManager() || (isAbs() && (S.journal?.code || "").toUpperCase() === "ABS")
+  || (isAgent() && AGENT_JOURNAUX.includes((S.journal?.code || "").toUpperCase()));
 const ABS_ACTIONS = ["v-abs", "modeles", "absence"];
+const AGENT_ACTIONS = ["dash", "v-abs", "absence", "v-gl", "employes", "v-avs", "v-credits", "modeles"];
 const empById = (id) => S.employes.find((e) => e.id === id);
 const jById = (id) => S.journaux.find((j) => j.id === id);
 
@@ -164,8 +168,9 @@ async function bootManager() {
   $("#tb-user").textContent = qui === roleName(S.membre.role) ? qui : qui + " · " + roleName(S.membre.role);
   $("#tb-user").title = S.user.email;
   $$(".admin-only").forEach((b) => b.classList.toggle("hidden", !isAdmin()));
-  document.body.classList.toggle("ro", !isManager() && !isAbs());
   document.body.classList.toggle("role-abs", isAbs());
+  document.body.classList.toggle("ro", !isManager() && !isAbs() && !isAgent());
+  document.body.classList.toggle("role-agent", isAgent());
   const ex = $("#exercice"); const y0 = new Date().getFullYear();
   ex.innerHTML = "";
   for (let y = y0 + 1; y >= 2022; y--) ex.insertAdjacentHTML("beforeend", `<option ${y === S.exercice ? "selected" : ""}>${y}</option>`);
@@ -218,7 +223,8 @@ async function loadEmployes() {
 }
 
 function renderJList() {
-  const list = isAbs() ? S.journaux.filter((j) => (j.code || "").toUpperCase() === "ABS") : S.journaux;
+  const list = isAbs() ? S.journaux.filter((j) => (j.code || "").toUpperCase() === "ABS")
+    : isAgent() ? S.journaux.filter((j) => AGENT_JOURNAUX.includes((j.code || "").toUpperCase())) : S.journaux;
   $("#jlist").innerHTML = list.map((j) =>
     `<li><button data-j="${j.id}" class="${S.view === "saisie" && S.journal?.id === j.id ? "active" : ""}"><span class="jcode">${esc(j.code)}</span>${esc(j.nom)}</button></li>`).join("");
   $$("#jlist button").forEach((b) => b.onclick = () => { document.body.classList.remove("side-open"); S.journal = jById(b.dataset.j); viewSaisie(); });
@@ -243,6 +249,7 @@ document.addEventListener("click", (e) => {
   if (act === "installer") return installApp();
   if (!S.soc) return dlgOuvrir();
   if (isAbs() && !ABS_ACTIONS.includes(act)) return;
+  if (isAgent() && !AGENT_ACTIONS.includes(act)) return;
   ({
     info: dlgInfo, employes: viewEmployes, import: dlgImport, modeles: downloadModeles,
     journaux: dlgJournaux, utilisateurs: () => viewParametres(), parametres: () => viewParametres(),
@@ -445,13 +452,14 @@ async function viewDashboard(per) {
       <button class="qa-b add rw" data-q="+av">+ Avance</button>
       <button class="qa-b add rw" data-q="+vte">+ Vente</button>
     </div>
-    <div id="dsh-body"><div class="empty">Calcul du tableau de bord…</div></div></div>
+    ${isAgent() ? "" : `<div id="dsh-body"><div class="empty">Calcul du tableau de bord…</div></div>`}</div>
     <div id="dsh-tip" class="dsh-tip hidden"></div>`;
   $("#dsh-per").value = per === "all" ? "all" : String(mSel);
   $("#dsh-per").onchange = (e) => viewDashboard(e.target.value === "all" ? "all" : +e.target.value);
   $("#dsh-ref").onclick = () => viewDashboard(S.dashPer);
   $$(".qa-b").forEach((b) => b.onclick = () => ({ gl: () => viewGL(), fabs: viewAbsences, avs: () => viewAvancement(mSel || undefined), cred: viewCredits,
     "+abs": () => dlgAbsence(), "+av": () => dlgMouvement("avance"), "+vte": () => dlgMouvement("vente") })[b.dataset.q]());
+  if (isAgent()) return;   // rôle « Agent de saisie » : accès rapide uniquement
 
   let rows, bal;
   try {
@@ -550,7 +558,7 @@ async function viewSaisie() {
   $("#main").innerHTML = `
     <div class="view-head"><h2>Journal : ${esc(S.journal.nom)}</h2><span class="tag">${esc(S.journal.code)}</span><span class="sub">${MOIS[S.mois - 1]} ${y}</span>
       <span class="grow"></span>
-      <button class="btn rw no-abs" id="gen-sal">⚙ Générer les salaires du mois</button></div>
+      <button class="btn rw no-abs no-agent" id="gen-sal">⚙ Générer les salaires du mois</button></div>
     <div class="months" id="months">${MOIS.map((m, i) => `<button data-m="${i + 1}" class="${i + 1 === S.mois ? "active" : ""}">${m}</button>`).join("")}</div>
     <div class="card rw abs-ok">
       <form id="entry" class="entry" autocomplete="off">
@@ -724,10 +732,10 @@ async function viewEmployes() {
       <label class="inline"><input type="checkbox" id="emp-inact"> Afficher les inactifs</label>
       <input id="emp-q" placeholder="Rechercher…">
       <button class="btn" id="emp-xls">Exporter Excel</button>
-      <button class="btn rw" id="emp-imp">Importer Excel</button>
+      <button class="btn rw no-agent" id="emp-imp">Importer Excel</button>
       ${isAdmin() ? '<button class="btn danger" id="emp-delall">🗑 Supprimer tous les employés</button>' : ""}
       <button class="btn rw" id="emp-abs">🗓 + Absence</button>
-      <button class="btn primary rw" id="emp-add">+ Nouvel employé</button></div>
+      <button class="btn primary rw no-agent" id="emp-add">+ Nouvel employé</button></div>
     <div class="grid-wrap tall" id="emp-grid"><div class="empty">Chargement…</div></div>`;
   const y = S.exercice;
   const { data: bal, error } = await sb.rpc("rh_balance", { soc: S.soc.id, d1: iso(y, 1, 1), d2: iso(y, 12, 31), journaux: null });
@@ -741,7 +749,7 @@ async function viewEmployes() {
       ${list.map((e) => { const s = sold[e.id] || 0; return `<tr data-id="${e.id}"><td>${esc(e.compte)}</td><td>${esc(e.nom)} ${e.actif ? "" : '<span class="tag off">inactif</span>'}</td><td>${esc(e.poste)}</td><td>${esc(e.telephone)}</td>
         <td class="num">${fmt(+e.salaire_base)}</td><td class="num ${s < 0 ? "neg" : ""}">${fmt(s)}</td>
         <td>${e.user_id ? `<span class="tag ok">${esc(e.identifiant)}</span>` : '<span class="tag">aucun</span>'}</td>
-        <td class="actions"><button class="btn sm rw" data-a="abs">Absence</button><button class="btn sm" data-a="gl">Relevé</button><button class="btn sm rw" data-a="acc">Accès</button><button class="btn sm rw" data-a="edit">Modifier</button></td></tr>`; }).join("")}
+        <td class="actions"><button class="btn sm rw" data-a="abs">Absence</button><button class="btn sm" data-a="gl">Relevé</button><button class="btn sm rw no-agent" data-a="acc">Accès</button><button class="btn sm rw no-agent" data-a="edit">Modifier</button></td></tr>`; }).join("")}
       </tbody></table>`;
     $$("#emp-grid tbody tr").forEach((tr) => $$("button", tr).forEach((b) => b.onclick = () => {
       const e = empById(tr.dataset.id);
@@ -854,7 +862,7 @@ async function dlgSupprimerTous() {
 /* ---------- Ajouter une absence (fenêtre rapide) ---------- */
 const MOTIFS_ABS = ["ABSENCE NON JUSTIFIÉE", "ABSENCE JUSTIFIÉE", "MALADIE", "CONGÉ SANS SOLDE", "RETARD", "AUTRE"];
 function dlgAbsence(pre) {
-  if (!isManager() && !isAbs()) return;
+  if (!isManager() && !isAbs() && !isAgent()) return;
   const jAbs = S.journaux.find((j) => (j.code || "").toUpperCase() === "ABS");
   if (!jAbs) return toast("Pas de journal « ABS » dans cette société : créez-le dans Outils › Gérer les journaux.", "err");
   const t = new Date();
@@ -1364,7 +1372,7 @@ async function viewCredits() {
       <button class="btn" id="cr-xls">Exporter Excel</button>
       <button class="btn" id="cr-fiches">🖨 Fiches de crédit</button>
       <button class="btn" id="cr-print">🖨 Imprimer l'état</button>
-      <button class="btn primary rw" id="cr-add">+ Nouveau crédit</button></div>
+      <button class="btn primary rw no-agent" id="cr-add">+ Nouveau crédit</button></div>
     <div class="report" id="cr-out" style="max-width:none"><div class="empty">Chargement…</div></div>
     <p class="hint">Retenues de janvier à novembre 2026 : historique d'avant l'application (non inscrites dans le compte). « — » : mois sauté. Cliquez sur une ligne pour la fiche de crédit et son échéancier.</p>`;
   await syncCredits();
@@ -1666,7 +1674,7 @@ async function viewAvancement(m) {
 }
 /* saisie rapide : avance ou vente (Selya) */
 function dlgMouvement(kind, pre) {
-  if (!isManager()) return;
+  if (!isManager() && !isAgent()) return;
   const K = kind === "vente"
     ? { code: "VTE", titre: "Ajouter une vente (Selya)", piece: "VENTE SELYA", lib: "", ph: "Désignation (articles pris)" }
     : { code: "AV", titre: "Ajouter une avance sur salaire", piece: "AVANCE", lib: "AVANCE SUR SALAIRE", ph: "Libellé" };
@@ -1918,6 +1926,7 @@ const ROLES = {
   admin: { nom: "Administrateur", desc: "Tout : sociétés, paramètres, utilisateurs, saisie, éditions." },
   comptable: { nom: "Comptable", desc: "Saisie, fiches employés, salaires, import Excel, éditions, accès des employés — pour une société ou toutes." },
   lecture: { nom: "Consultation", desc: "Lecture seule : fiches, journal, grand livre, balance, absences. Aucune modification." },
+  agent: { nom: "Agent de saisie", desc: "Tableau de bord (accès rapide uniquement) ; saisie des absences, avances et ventes (Selya) ; consultation du grand livre, des fiches employés, de l'avancement salaire et de la liste des crédits. Pas de salaires, caisse, balance ni paramètres." },
   absences: { nom: "Absences", desc: "Uniquement la saisie des absences (journal Absences) et la Fiche des absences. Pas d'accès aux autres journaux (salaires, avances…), au grand livre, à la balance ni aux fiches employés." },
   employe: { nom: "Employé", desc: "Voit uniquement son propre relevé (accès créé depuis la fiche employé)." }
 };
@@ -1947,7 +1956,7 @@ async function viewParametres(tab = "users") {
       <td class="actions">${m.user_id === S.user.id ? '<span class="tag">vous</span>' : '<button class="btn sm" data-a="role">Rôle / société</button><button class="btn sm" data-a="pw">Mot de passe</button><button class="btn sm danger" data-a="del">Retirer</button>'}</td></tr>`).join("")}
     </tbody></table></div>`;
   const socOpts = (sel) => `<option value="">Toutes les sociétés</option>${S.societes.map((x) => `<option value="${x.id}" ${x.id === sel ? "selected" : ""}>${esc(x.code)} — ${esc(x.nom)}</option>`).join("")}`;
-  const roleOpts = (sel) => ["comptable", "absences", "lecture", "admin"].map((r) => `<option value="${r}" ${r === sel ? "selected" : ""}>${ROLES[r].nom}</option>`).join("");
+  const roleOpts = (sel) => ["comptable", "agent", "absences", "lecture", "admin"].map((r) => `<option value="${r}" ${r === sel ? "selected" : ""}>${ROLES[r].nom}</option>`).join("");
   const bindRole = (bg) => { const f = () => { const r = $("#u-role", bg).value; $("#u-soc", bg).disabled = r === "admin"; $("#u-desc", bg).textContent = ROLES[r].desc; }; $("#u-role", bg).onchange = f; f(); };
   $("#u-add").onclick = () => modal({
     title: "Ajouter un utilisateur",
