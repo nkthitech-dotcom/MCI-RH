@@ -192,6 +192,7 @@ async function openSociete(id) {
   $("#st-soc").textContent = S.soc.code + " — " + S.soc.nom;
   document.title = S.soc.code + " · Gestion des employés";
   await syncSalaires();
+  await syncCredits();
   await Promise.all([loadJournaux(), loadEmployes()]);
   if (isAbs()) {
     S.journal = S.journaux.find((j) => (j.code || "").toUpperCase() === "ABS") || null;
@@ -245,7 +246,7 @@ document.addEventListener("click", (e) => {
   ({
     info: dlgInfo, employes: viewEmployes, import: dlgImport, modeles: downloadModeles,
     journaux: dlgJournaux, utilisateurs: () => viewParametres(), parametres: () => viewParametres(),
-    "v-journal": viewJournal, "v-gl": () => viewGL(), "v-balance": () => viewBalance(), "v-abs": viewAbsences, absence: () => dlgAbsence(), dash: () => viewDashboard()
+    "v-journal": viewJournal, "v-gl": () => viewGL(), "v-balance": () => viewBalance(), "v-abs": viewAbsences, absence: () => dlgAbsence(), dash: () => viewDashboard(), "v-credits": viewCredits
   })[act]?.();
 });
 
@@ -1171,6 +1172,164 @@ async function runJournal() {
   reportOut("Journal", `${filtre ? cptLabel(emps) + " — " : ""}du ${dfr(d1)} au ${dfr(d2)}`, body, `${S.soc.code}_journal_${d1}_${d2}.xlsx`, xl);
 }
 
+/* ---------- LISTE DES CRÉDITS (prêts aux employés, retenue mensuelle automatique) ---------- */
+async function syncCredits() {
+  if (!isManager()) return 0;
+  const { data, error } = await sb.rpc("rh_sync_credits", { soc: S.soc.id });
+  if (error) { console.warn(error); return 0; }
+  if (data > 0) toast(`${data} retenue(s) de crédit inscrite(s) automatiquement dans les comptes`, "ok");
+  return data;
+}
+async function loadCredits() {
+  const cr = await fetchAll(() => sb.from("rh_credits").select("*").eq("societe_id", S.soc.id).order("created_at"));
+  const ids = cr.map((c) => c.id); const ech = [];
+  for (let i = 0; i < ids.length; i += 150) ech.push(...await fetchAll(() => sb.from("rh_credit_echeances").select("*").in("credit_id", ids.slice(i, i + 150)).order("mois")));
+  const by = {}; ech.forEach((x) => (by[x.credit_id] ||= []).push(x));
+  return cr.map((c) => {
+    const list = by[c.id] || [];
+    const paye = +c.deja_rembourse + list.reduce((s, x) => s + +x.montant, 0);
+    return { ...c, ech: list, paye, reste: Math.max(0, r2(+c.montant - paye)), emp: empById(c.employe_id) };
+  }).filter((c) => c.emp).sort((a, b) => cmpCompte(a.emp, b.emp) || String(a.created_at).localeCompare(String(b.created_at)));
+}
+function creditTable(list, y, { clickable = false } = {}) {
+  const T = { m: 0, mois: Array(12).fill(0), p: 0, r: 0 };
+  const rows = list.map((c) => {
+    T.m += +c.montant; T.p += c.paye; T.r += c.reste;
+    const cells = MOIS.map((_, i) => {
+      const e = c.ech.find((x) => x.mois.slice(0, 7) === `${y}-${pad(i + 1)}`);
+      if (!e) return `<td class="num"></td>`;
+      T.mois[i] += +e.montant;
+      if (+e.montant === 0) return `<td class="num skip" title="Mois sauté (retenue supprimée ou crédit suspendu)">—</td>`;
+      return `<td class="num${e.hors_compte ? " hc" : ""}" title="${e.hors_compte ? "Historique : retenue faite avant l'application" : "Inscrit dans le compte (journal Crédits)"}">${nfmt(+e.montant)}</td>`;
+    }).join("");
+    const etat = c.reste <= 0 ? "" : c.suspendu ? ' <span class="tag off">suspendu</span>' : "";
+    return `<tr class="${clickable ? "click" : ""}" data-id="${c.id}"><td>${esc(c.emp.compte)}</td><td${c.motif ? ` title="${esc(c.motif)}"` : ""}>${esc(c.emp.nom)}${etat}</td>
+      <td class="num">${nfmt(+c.montant)}</td>${cells}<td class="num">${nfmt(c.paye)}</td><td class="num reste ${c.reste > 0 ? "pos" : "zero"}">${nfmt(c.reste)}</td></tr>`;
+  }).join("");
+  return `<table class="crtab"><thead>
+      <tr><th rowspan="2">Compte</th><th rowspan="2">Nom / Prénoms</th><th rowspan="2" class="gold">Crédit</th><th colspan="12" class="green">ANNÉE ${y}</th><th rowspan="2" class="gold">Remboursé</th><th rowspan="2" class="gold">Reste</th></tr>
+      <tr>${MOIS_C.map((m) => `<th>${m}</th>`).join("")}</tr></thead>
+    <tbody>${rows || `<tr><td colspan="17" class="empty">Aucun crédit</td></tr>`}</tbody>
+    <tfoot><tr><td></td><td>TOTAL (${list.length})</td><td class="num">${nfmt(T.m)}</td>${T.mois.map((v) => `<td class="num">${v ? nfmt(v) : ""}</td>`).join("")}<td class="num">${nfmt(T.p)}</td><td class="num">${nfmt(T.r)}</td></tr></tfoot></table>`;
+}
+async function viewCredits() {
+  setView("credits", viewCredits);
+  const y = S.exercice;
+  $("#main").innerHTML = `<div class="view-head"><h2>💳 Liste des crédits</h2><span class="sub">Année ${y} · la retenue de chaque mois est inscrite automatiquement dans le compte de l'employé (journal « Crédits »)</span></div>
+    <div class="view-head">
+      <input id="cr-q" list="dl-cr" placeholder="N° de compte ou nom…" style="width:240px">
+      <datalist id="dl-cr">${S.employes.map((e) => `<option value="${esc(e.compte)}">${esc(e.nom)}</option>`).join("")}</datalist>
+      <label class="inline"><input type="checkbox" id="cr-solde" checked> Afficher les crédits soldés</label>
+      <label class="inline"><input type="checkbox" id="cr-annee"> Seulement les crédits avec une retenue en ${y}</label>
+      <span class="grow"></span>
+      <button class="btn" id="cr-xls">Exporter Excel</button><button class="btn" id="cr-print">🖨 Imprimer / PDF</button>
+      <button class="btn primary rw" id="cr-add">+ Nouveau crédit</button></div>
+    <div class="report" id="cr-out" style="max-width:none"><div class="empty">Chargement…</div></div>
+    <p class="hint">Chiffres gris : retenues faites avant l'application (historique, non inscrites dans le compte). « — » : mois sauté. Cliquez sur une ligne pour modifier un crédit.</p>`;
+  await syncCredits();
+  let all;
+  try { all = await loadCredits(); } catch (e) { $("#cr-out").innerHTML = `<div class="empty">Impossible de charger les crédits.</div>`; return fail(e); }
+  S.credits = all;
+  const filtered = () => {
+    const q = $("#cr-q").value.trim().toLowerCase(), so = $("#cr-solde").checked, an = $("#cr-annee").checked;
+    return all.filter((c) => (!q || String(c.emp.compte).toLowerCase().startsWith(q) || c.emp.nom.toLowerCase().includes(q))
+      && (so || c.reste > 0) && (!an || c.ech.some((x) => x.mois.startsWith(String(y)) && +x.montant > 0)));
+  };
+  const render = () => {
+    $("#cr-out").innerHTML = creditTable(filtered(), y, { clickable: isManager() });
+    if (isManager()) $$("#cr-out tbody tr[data-id]").forEach((tr) => tr.onclick = () => dlgCredit(all.find((c) => c.id === tr.dataset.id)));
+  };
+  ["cr-q", "cr-solde", "cr-annee"].forEach((id) => $("#" + id).addEventListener("input", render));
+  $("#cr-annee").onchange = render; $("#cr-solde").onchange = render;
+  $("#cr-add").onclick = () => dlgCredit(null);
+  $("#cr-print").onclick = () => printDoc("Liste des crédits", `Année ${y}`, creditTable(filtered(), y), S.soc, true);
+  $("#cr-xls").onclick = () => {
+    const l = filtered();
+    exportXlsx(`${S.soc.code}_credits_${y}.xlsx`, `Crédits ${y}`, [["Compte", "Nom / Prénoms", "Motif", "Crédit", "Retenue / mois", ...MOIS, "Remboursé", "Reste"],
+      ...l.map((c) => [c.emp.compte, c.emp.nom, c.motif || "", +c.montant, +c.mensualite,
+        ...MOIS.map((_, i) => { const e = c.ech.find((x) => x.mois.slice(0, 7) === `${y}-${pad(i + 1)}`); return e ? +e.montant : null; }), r2(c.paye), c.reste]),
+      ["", "TOTAL", "", l.reduce((s, c) => s + +c.montant, 0), "", ...MOIS.map((_, i) => l.reduce((s, c) => s + +(c.ech.find((x) => x.mois.slice(0, 7) === `${y}-${pad(i + 1)}`)?.montant || 0), 0)),
+        r2(l.reduce((s, c) => s + c.paye, 0)), r2(l.reduce((s, c) => s + c.reste, 0))]]);
+  };
+  render();
+}
+function addMonths(ym, k) { const [a, b] = ym.split("-").map(Number); const d = new Date(a, b - 1 + k, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; }
+function moisLong(ym) { const [a, b] = ym.split("-").map(Number); return `${MOIS[b - 1].toLowerCase()} ${a}`; }
+function dlgCredit(c) {
+  if (!isManager()) return;
+  const t = new Date(), curYM = `${t.getFullYear()}-${pad(t.getMonth() + 1)}`;
+  const e0 = c ? c.emp : null, cur = esc(S.soc.devise || "MRU");
+  const posted = c ? c.ech.filter((x) => x.ecriture_id).length : 0;
+  const echRows = c ? c.ech.map((x) => `<tr><td>${moisLong(x.mois.slice(0, 7))}</td><td class="num">${+x.montant ? fmt0(+x.montant) : "—"}</td>
+      <td>${+x.montant === 0 ? '<span class="tag off">mois sauté</span>' : x.hors_compte ? '<span class="tag">historique</span>' : '<span class="tag ok">inscrit dans le compte</span>'}</td></tr>`).join("") : "";
+  modal({ title: c ? `Crédit — ${e0.compte} ${e0.nom}` : "Nouveau crédit", cls: "sc", wide: true,
+    body: `<div class="sc-grid">
+      <label>Employé</label>${cptField("c-cpt", e0?.compte || "")}
+      <label>Montant du crédit</label><div class="sc-line"><input id="c-mt" type="number" class="sc-in" min="1" step="1" value="${c ? +c.montant : ""}" style="width:120px"><span>${cur}</span></div>
+      <label>Retenue par mois</label><div class="sc-line"><input id="c-mens" type="number" class="sc-in" min="1" step="1" value="${c ? +c.mensualite : ""}" style="width:120px"><span>${cur}</span></div>
+      <label>1er remboursement</label><div class="sc-line"><input id="c-debut" type="month" class="sc-in" value="${c ? c.debut.slice(0, 7) : curYM}">
+        <label style="margin-left:14px">Date d'octroi</label><input id="c-oct" type="date" class="sc-in" value="${c?.date_octroi || ""}"></div>
+      <label>Motif</label><input id="c-motif" class="sc-in" value="${esc(c?.motif || "")}" placeholder="facultatif">
+      <label>Déjà remboursé</label><div class="sc-line"><input id="c-deja" type="number" class="sc-in" min="0" step="1" value="${c ? +c.deja_rembourse : 0}" style="width:140px"> <span>${cur}</span><span class="hint">avant le 1er remboursement ci-dessus</span></div>
+      ${c ? `<label></label><label class="inline"><input type="checkbox" id="c-susp" ${c.suspendu ? "checked" : ""}> Suspendre les retenues (les mois suspendus sont sautés, le crédit se prolonge d'autant)</label>`
+          : `<label></label><label class="inline" id="c-past-l"><input type="checkbox" id="c-past" checked> Les retenues des mois déjà passés ont été faites avant l'application : les garder en historique, sans les inscrire dans le compte</label>`}
+    </div>
+    <div class="sc-line" style="background:#fff;border:1px solid #b5bfdc;border-radius:4px;padding:8px 10px" id="c-plan"></div>
+    ${c ? `<details><summary>Échéances enregistrées (${c.ech.length})</summary><div class="preview-tbl" style="background:#fff;margin-top:6px"><table class="grid"><thead><tr><th>Mois</th><th class="num">Retenue</th><th>État</th></tr></thead><tbody>${echRows || `<tr><td colspan="3" class="empty">Aucune</td></tr>`}</tbody></table></div></details>` : ""}`,
+    onOpen: (bg) => {
+      bindCpt(bg, "c-cpt");
+      if (c) { $("#c-cpt", bg).disabled = true; $(`[data-pick="c-cpt"]`, bg).disabled = true; }
+      const plan = () => {
+        const mt = num($("#c-mt", bg).value), me = num($("#c-mens", bg).value), deb = $("#c-debut", bg).value, deja = num($("#c-deja", bg).value);
+        const past = !c && $("#c-past", bg); if (past) $("#c-past-l", bg).classList.toggle("hidden", !(deb && deb < curYM));
+        if (!(mt > 0 && me > 0 && deb)) { $("#c-plan", bg).textContent = "Saisissez le montant, la retenue et le 1er mois."; return; }
+        const payeHors = c ? c.paye - +c.deja_rembourse : 0;
+        const reste = r2(mt - deja - payeHors);
+        if (reste <= 0) { $("#c-plan", bg).innerHTML = "<b>Crédit soldé.</b>"; return; }
+        const n = Math.ceil(reste / me), lastYM = c && c.ech.length ? addMonths(c.ech[c.ech.length - 1].mois.slice(0, 7), n) : addMonths(deb, n - 1);
+        const der = r2(reste - me * (n - 1));
+        $("#c-plan", bg).innerHTML = `Reste à rembourser : <b>${fmt0(reste)} ${cur}</b> — ${n} retenue(s) de ${fmt0(me)}${der !== me ? ` (dernière : ${fmt0(der)})` : ""} — fin prévue : <b>${moisLong(lastYM)}</b>`;
+      };
+      ["c-mt", "c-mens", "c-debut", "c-deja"].forEach((id) => $("#" + id, bg).addEventListener("input", plan));
+      plan();
+    },
+    buttons: [
+      ...(c ? [{ label: "🗑 Supprimer", cls: "sc-btn left", onClick: async () => {
+        const ok = await new Promise((res) => modal({ title: "Supprimer le crédit",
+          body: `<p style="margin:0">Supprimer le crédit de <b>${esc(e0.nom)}</b> (${fmt0(+c.montant)}) ?</p>
+            ${posted ? `<label class="inline"><input type="checkbox" id="del-ecr" checked> Supprimer aussi les ${posted} retenue(s) déjà inscrite(s) dans son compte</label>` : ""}`,
+          buttons: [{ label: "Annuler", onClick: () => res(false) }, { label: "Supprimer", cls: "danger", onClick: (bg2) => res({ ecr: posted ? $("#del-ecr", bg2).checked : false }) }] }));
+        if (!ok) return false;
+        if (ok.ecr) { const ids = c.ech.filter((x) => x.ecriture_id).map((x) => x.ecriture_id); const { error } = await sb.from("rh_ecritures").delete().in("id", ids); if (error) throw error; }
+        const { error } = await sb.from("rh_credits").delete().eq("id", c.id); if (error) throw error;
+        toast("Crédit supprimé", "ok"); viewCredits();
+      } }] : [{ label: "✖ Fermer", cls: "sc-btn left" }]),
+      ...(c ? [{ label: "✖ Fermer", cls: "sc-btn" }] : []),
+      { label: "✔ Enregistrer", cls: "sc-btn sc-go", onClick: async (bg) => {
+        const e = c ? e0 : S.employes.find((x) => x.compte === $("#c-cpt", bg).value.trim());
+        if (!e) { toast("Choisissez l'employé (numéro de compte ou bouton liste)", "err"); return false; }
+        const mt = r2(num($("#c-mt", bg).value)), me = r2(num($("#c-mens", bg).value)), deb = $("#c-debut", bg).value, deja = r2(num($("#c-deja", bg).value));
+        if (!(mt > 0)) { toast("Montant du crédit invalide", "err"); return false; }
+        if (!(me > 0)) { toast("Retenue mensuelle invalide", "err"); return false; }
+        if (!deb) { toast("Mois du 1er remboursement obligatoire", "err"); return false; }
+        const row = { montant: mt, mensualite: me, debut: deb + "-01", date_octroi: $("#c-oct", bg).value || null, motif: $("#c-motif", bg).value.trim() || null, deja_rembourse: deja };
+        if (c) {
+          row.suspendu = $("#c-susp", bg).checked;
+          const { error } = await sb.from("rh_credits").update(row).eq("id", c.id); if (error) throw error;
+        } else {
+          const { data: nc, error } = await sb.from("rh_credits").insert({ ...row, societe_id: S.soc.id, employe_id: e.id }).select().single(); if (error) throw error;
+          if ($("#c-past", bg).checked && deb < curYM) {
+            const hist = []; let reste = r2(mt - deja);
+            for (let ym = deb; ym < curYM && reste > 0; ym = addMonths(ym, 1)) { const v = Math.min(me, reste); hist.push({ credit_id: nc.id, mois: ym + "-01", montant: v, hors_compte: true }); reste = r2(reste - v); }
+            if (hist.length) { const { error: he } = await sb.from("rh_credit_echeances").insert(hist); if (he) throw he; }
+          }
+        }
+        toast(c ? "Crédit modifié" : `Crédit enregistré pour ${e.nom}`, "ok");
+        viewCredits();
+      } }]
+  });
+}
+
 /* ---------- FICHE DES ABSENCES ---------- */
 function viewAbsences() {
   setView("absences", viewAbsences);
@@ -1241,8 +1400,9 @@ function reportOut(title, sub, body, xlsName, xl) {
   $("#r-xls").onclick = () => exportXlsx(xlsName, title, xl);
   $("#r-print").onclick = () => printDoc(title, sub, body);
 }
-function printDoc(title, sub, body, soc = S.soc) {
+function printDoc(title, sub, body, soc = S.soc, landscape = false) {
   const now = new Date();
+  $("#print-root").classList.toggle("landscape", !!landscape);
   const lines = [soc.adresse, [soc.ville, soc.pays].filter(Boolean).join(" – "), [soc.tel && "Tél : " + soc.tel, soc.gsm && "GSM : " + soc.gsm].filter(Boolean).join("  "),
     [soc.email, soc.nif && "NIF : " + soc.nif, soc.rc && "RC : " + soc.rc].filter(Boolean).join("  ·  ")].filter(Boolean);
   $("#print-root").innerHTML = `

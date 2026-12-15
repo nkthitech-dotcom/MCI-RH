@@ -11,6 +11,7 @@ salaires de base, jours travaillés, avances, absences, soldes.
 - **Salaire automatique** : le salaire de base saisi dans la fiche employé est inscrit chaque mois (le 1er) dans le journal Salaires, sans nouvelle saisie ; s'il change, le mois en cours est mis à jour. Réglage (activation, mois de départ) dans *Information*.
 - **Générer les salaires du mois** reste disponible pour un journal ou un mois particulier.
 - **Fiche des absences** : nombre d'absences, jours et montant total par employé.
+- **💳 Liste des crédits** (Édition) : prêts aux employés ; chaque mois la retenue est inscrite automatiquement dans le compte (journal « Crédits »), jusqu'au remboursement complet ; tableau annuel comme la liste des créditeurs, impression paysage, Excel.
 - **Recherche par numéro de compte** dans Journal, Grand livre, Balance et Absences.
 - **Fiches employés** (compte/matricule, poste, salaire de base, téléphone, actif).
 - **Grand livre** par employé, **Balance**, **Journal** : aperçu, impression PDF (logo, cachet à droite, pied de page), export Excel.
