@@ -301,6 +301,13 @@ table.grid.mini tbody tr:nth-child(odd){background:#fafbfd}
 .fp-6{grid-template-columns:repeat(6,1fr)!important}
 .fp-cr{border-left-color:#1f3a68!important}
 .fp-note{font-size:10.5px;color:#6a7689;margin:8px 0 0}
+.fp-emps td{padding:5px 10px;color:#000}
+.fp-emps td.cpt{font-weight:600}
+.fp-emps td i{color:#6a7689;font-size:11px}
+.fp-emps tr{break-inside:avoid}
+.fp-end{break-inside:avoid}
+.fp-emps tfoot{display:table-row-group}
+.fp-emps th{white-space:nowrap}
 .fp-net.ok{background:#16794c;box-shadow:none}
 .fp-emp b.pos{color:#16794c}
 .fp-t.ech td{padding:6px 10px}

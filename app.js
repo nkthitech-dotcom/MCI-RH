@@ -751,6 +751,7 @@ async function viewEmployes() {
   $("#main").innerHTML = `<div class="view-head"><h2>Fiches employés</h2><span class="sub" id="emp-count"></span><span class="grow"></span>
       <label class="inline"><input type="checkbox" id="emp-inact"> Afficher les inactifs</label>
       <input id="emp-q" placeholder="Rechercher…">
+      <button class="btn" id="emp-print">🖨 Imprimer</button>
       <button class="btn" id="emp-xls">Exporter Excel</button>
       <button class="btn rw no-agent" id="emp-imp">Importer Excel</button>
       ${isAdmin() ? '<button class="btn danger" id="emp-delall">🗑 Supprimer tous les employés</button>' : ""}
@@ -761,9 +762,11 @@ async function viewEmployes() {
   const { data: bal, error } = await sb.rpc("rh_balance", { soc: S.soc.id, d1: iso(y, 1, 1), d2: iso(y, 12, 31), journaux: null });
   if (error) return fail(error);
   const sold = {}; bal.forEach((b) => sold[b.employe_id] = +b.anterieur + +b.mvt_debit - +b.mvt_credit);
+  let affiches = [];
   const render = () => {
     const q = $("#emp-q").value.toLowerCase(), inact = $("#emp-inact").checked;
     const list = S.employes.filter((e) => (inact || e.actif) && (!q || (e.compte + " " + e.nom + " " + (e.poste || "")).toLowerCase().includes(q)));
+    affiches = list;
     $("#emp-count").textContent = `${list.length} employé(s)`;
     $("#emp-grid").innerHTML = `<table class="grid"><thead><tr><th>Compte</th><th>Nom</th><th>Poste</th><th>Téléphone</th><th class="num">Salaire de base</th><th class="num">Solde au 31/12/${y}</th><th>Accès employé</th><th></th></tr></thead><tbody>
       ${list.map((e) => { const s = sold[e.id] || 0; return `<tr data-id="${e.id}"><td>${esc(e.compte)}</td><td>${esc(e.nom)} ${e.actif ? "" : '<span class="tag off">inactif</span>'}</td><td>${esc(e.poste)}</td><td>${esc(e.telephone)}</td>
@@ -780,6 +783,11 @@ async function viewEmployes() {
     }));
   };
   $("#emp-q").oninput = render; $("#emp-inact").onchange = render;
+  $("#emp-print").onclick = () => {
+    if (!affiches.length) return toast("Aucun employé à imprimer", "err");
+    const filtre = $("#emp-q").value.trim();
+    printDoc("", "", empListeFiche([...affiches].sort(cmpCompte), { filtre, inactifs: $("#emp-inact").checked }), { ...S.soc, cachet: null }, false, true);
+  };
   $("#emp-add").onclick = () => dlgEmploye(null, viewEmployes);
   $("#emp-abs").onclick = () => dlgAbsence();
   if ($("#emp-delall")) $("#emp-delall").onclick = dlgSupprimerTous;
@@ -788,6 +796,34 @@ async function viewEmployes() {
     [["Compte", "Nom", "Poste", "Téléphone", "Pièce d'identité", "Date d'embauche", "Salaire de base", "Actif", "Identifiant", `Solde 31/12/${y}`],
       ...S.employes.map((e) => [e.compte, e.nom, e.poste, e.telephone, e.piece_identite, e.date_embauche, +e.salaire_base, e.actif ? "Oui" : "Non", e.identifiant, sold[e.id] || 0])]);
   render();
+}
+/* liste imprimable des employés avec leur salaire de base */
+function empListeFiche(list, { filtre = "", inactifs = false } = {}) {
+  const cur = esc(S.soc.devise || "MRU");
+  const sal = list.map((e) => +e.salaire_base || 0), total = r2(sal.reduce((a, b) => a + b, 0));
+  const payes = sal.filter((v) => v > 0);
+  const moy = payes.length ? total / payes.length : 0;
+  const d = new Date(), ref = `EMP-${d.getFullYear()}${pad(d.getMonth() + 1)}-${esc(S.soc.code)}`;
+  const choix = [filtre && `recherche « ${esc(filtre)} »`, inactifs ? "inactifs compris" : "employés actifs"].filter(Boolean).join(" · ");
+  return `<div class="fp">
+    ${fpHead("LISTE DES EMPLOYÉS", "Salaires de base", [["N°", ref], ["Exercice", S.exercice], ["Édité le", dateJour()]])}
+    <div class="fp-emp">
+      <div><span>Effectif</span><b>${list.length} employé${list.length > 1 ? "s" : ""}</b></div>
+      <div><span>Masse salariale mensuelle</span><b>${fmt0(total)} ${cur}</b></div>
+      <div><span>Salaire moyen</span><b>${fmt0(moy)} ${cur}</b></div>
+    </div>
+    <table class="fp-t fp-emps"><thead><tr><th class="n">N°</th><th>Compte</th><th>Nom et prénom</th><th>Poste</th><th>Embauche</th><th class="n">Salaire de base (${cur})</th></tr></thead>
+      <tbody>${list.map((e, i) => `<tr><td class="n">${i + 1}</td><td class="cpt">${esc(e.compte)}</td><td>${esc(e.nom)}${e.actif ? "" : " <i>(inactif)</i>"}</td><td>${esc(e.poste || "")}</td>
+        <td>${e.date_embauche ? dfr(e.date_embauche) : ""}</td><td class="n">${+e.salaire_base ? fmt0(+e.salaire_base) : "—"}</td></tr>`).join("")}</tbody>
+      <tfoot><tr><td></td><td colspan="4">TOTAL — ${list.length} employé${list.length > 1 ? "s" : ""}</td><td class="n">${fmt0(total)}</td></tr></tfoot></table>
+    <div class="fp-end">
+      <div class="fp-net"><span>MASSE SALARIALE MENSUELLE</span><b>${fmt0(total)} ${cur}</b></div>
+      <div class="fp-words">Arrêtée la présente liste à la somme de : <b>${enLettres(total)} ouguiya${total >= 2 ? "s" : ""}</b>.</div>
+      <p class="fp-note">Liste : ${choix}. Salaire de base mensuel tel qu'enregistré dans les fiches employés.</p>
+      ${fpSign("Le Comptable")}
+    </div>
+    <div class="fp-foot">Document généré par Gestion des employés · ${ref}</div>
+  </div>`;
 }
 function dlgEmploye(e, after) {
   const v = (k) => esc(e?.[k] ?? "");
