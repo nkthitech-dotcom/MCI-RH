@@ -1962,7 +1962,6 @@ async function viewParametres(tab = "users") {
     <div id="p-body"><div class="empty">Chargement…</div></div>`;
   $$("[data-tab]").forEach((b) => b.onclick = () => viewParametres(b.dataset.tab));
   $("[data-pact=info]").onclick = dlgInfo; $("[data-pact=journaux]").onclick = dlgJournaux;
-  sessionOk().then((ok) => { if (!ok) sessionPerdue(); });
   if (tab === "emps") return paramEmployes();
   const { data, error } = await sb.from("rh_membres").select("*").neq("role", "employe").order("created_at");
   if (error) return fail(error);

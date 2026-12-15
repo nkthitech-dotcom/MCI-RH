@@ -10,15 +10,31 @@ const cors = {
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
 const DOMAIN = "employes.rh-app.local";
 
+// Identité lue dans le jeton. La signature et l'expiration sont déjà vérifiées par la passerelle (verify_jwt = true).
+// Sert quand la session a été fermée sur un autre appareil alors que le jeton est encore valide
+// (même règle que l'API REST, qui accepte ce jeton jusqu'à son expiration).
+function identiteDuJeton(token: string): { id: string; email: string } | null {
+  try {
+    let b = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    b = b.padEnd(Math.ceil(b.length / 4) * 4, "=");
+    const p = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b), (c) => c.charCodeAt(0))));
+    if (p.role !== "authenticated" || !p.sub || !(p.exp * 1000 > Date.now())) return null;
+    return { id: String(p.sub), email: String(p.email || "") };
+  } catch (_) { return null; }
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
     const url = Deno.env.get("SUPABASE_URL")!;
     const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
     const token = (req.headers.get("Authorization") || "").replace("Bearer ", "");
+    let user: { id: string; email: string } | null = null;
     const { data: u, error: ue } = await admin.auth.getUser(token);
-    if (ue || !u?.user) return json({ error: "Non connecté" }, 401);
-    const { data: me } = await admin.from("rh_membres").select("*").eq("user_id", u.user.id).maybeSingle();
+    if (u?.user) user = { id: u.user.id, email: u.user.email || "" };
+    else if (ue && (ue.code === "session_not_found" || /session/i.test(ue.message || ""))) user = identiteDuJeton(token);
+    if (!user) return json({ error: "Non connecté : reconnectez-vous." }, 401);
+    const { data: me } = await admin.from("rh_membres").select("*").eq("user_id", user.id).maybeSingle();
     if (!me || me.actif === false || !["admin", "comptable"].includes(me.role)) return json({ error: "Accès refusé" }, 403);
     const canSoc = (soc: string) => me.role === "admin" || !me.societe_id || me.societe_id === soc;
 
@@ -45,7 +61,7 @@ Deno.serve(async (req) => {
       const { email, password, nom, societe_id, role } = body;
       const r = ["admin", "comptable", "lecture", "absences", "agent"].includes(role) ? role : "comptable";
       if (!email || !password || String(password).length < 6) return json({ error: "Email et mot de passe (6+) requis" }, 400);
-      if (String(email).toLowerCase() === String(u.user.email || "").toLowerCase())
+      if (String(email).toLowerCase() === String(user.email || "").toLowerCase())
         return json({ error: "C'est votre propre email : choisissez l'email de la nouvelle personne." }, 400);
       let uid: string | null = null;
       const { data: cu, error: ce } = await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { app: "rh", nom } });
@@ -76,7 +92,7 @@ Deno.serve(async (req) => {
 
     if (action === "delete_access") {
       const { user_id } = body;
-      if (user_id === u.user.id) return json({ error: "Impossible de supprimer votre propre accès" }, 400);
+      if (user_id === user.id) return json({ error: "Impossible de supprimer votre propre accès" }, 400);
       const { data: m } = await admin.from("rh_membres").select("*").eq("user_id", user_id).maybeSingle();
       if (!m) return json({ error: "Accès introuvable" }, 404);
       if (m.role !== "employe" && me.role !== "admin") return json({ error: "Réservé à l'administrateur" }, 403);
