@@ -12,7 +12,7 @@ salaires de base, jours travaillés, avances, absences, soldes.
 - **Générer les salaires du mois** reste disponible pour un journal ou un mois particulier.
 - **Fiche des absences** : nombre d'absences, jours et montant total par employé.
 - **🧾 Avancement salaire** (Édition) : fiche du mois calculée automatiquement — salaires − avances − absences − ventes (Selya) − retenues de crédits = restant salaire ; détail par employé, fiches individuelles à signer, Excel ; saisie rapide d'une avance ou d'une vente (journal « Ventes (Selya) », code VTE).
-- **💳 Liste des crédits** (Édition) : prêts aux employés ; chaque mois la retenue est inscrite automatiquement dans le compte (journal « Crédits »), jusqu'au remboursement complet ; tableau annuel comme la liste des créditeurs, impression paysage, Excel.
+- **💳 Liste des crédits** (Édition) : prêts aux employés ; chaque mois la retenue est inscrite automatiquement dans le compte (journal « Crédits »), jusqu'au remboursement complet ; tableau annuel, état professionnel imprimable (paysage, montant en lettres, signatures), fiche de crédit individuelle avec échéancier complet jusqu'au remboursement, Excel.
 - **Recherche par numéro de compte** dans Journal, Grand livre, Balance et Absences.
 - **Fiches employés** (compte/matricule, poste, salaire de base, téléphone, actif).
 - **Grand livre** par employé, **Balance**, **Journal** : aperçu, impression PDF (logo, cachet à droite, pied de page), export Excel.

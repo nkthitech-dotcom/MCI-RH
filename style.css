@@ -278,20 +278,40 @@ table.grid.mini tbody tr:nth-child(odd){background:#fafbfd}
 .dsh-tip{position:fixed;z-index:60;background:#1c2430;color:#fff;font-size:12.5px;line-height:1.45;padding:7px 10px;border-radius:6px;white-space:pre-line;pointer-events:none;box-shadow:0 6px 18px rgba(0,0,0,.2);max-width:280px}
 @media (max-width:900px){.dgrid{grid-template-columns:1fr}.tiles{grid-template-columns:1fr 1fr}.tile .t-v{font-size:19px}}
 
-/* liste des crédits */
-.crtab{width:100%;border-collapse:collapse;font-size:12.5px}
-.crtab th,.crtab td{border:1px solid #9aa6b6;padding:4px 6px;white-space:nowrap}
-.crtab thead th{background:#eef2f8;text-align:center;font-weight:600}
-.crtab th.green{background:#18a058;color:#fff;font-size:14px;letter-spacing:.03em}
-.crtab th.gold{background:#c8932e;color:#fff}
+/* liste des crédits — présentation professionnelle */
+.cr-tiles{grid-template-columns:repeat(4,1fr)}
+.crtab{width:100%;border-collapse:collapse;font-size:12px;background:#fff}
+.crtab th,.crtab td{border:1px solid #d3dae6;padding:5px 5px;white-space:nowrap}
+.crtab td:nth-child(2){white-space:normal;min-width:150px}
+.crtab thead th{background:#1f3a68;color:#fff;text-align:center;font-weight:600;border-color:#2c4f8a}
+.crtab thead th.m{background:#2c4f8a;font-weight:500;font-size:11.5px}
+.crtab th.band{background:#16305a;color:#f0cf8a;letter-spacing:.06em;font-size:12px}
+.crtab th.gold{background:#c8932e;color:#fff;border-color:#b07f22}
+.crtab td.cpt{color:#5d6b7e;font-variant-numeric:tabular-nums}
 .crtab td.num{text-align:right;font-variant-numeric:tabular-nums}
-.crtab td.hc{color:#7b8698;font-style:italic}
+.crtab td.strong{font-weight:700}
+.crtab td.hc{color:#8a95a6;font-style:italic}
 .crtab td.skip{color:#b3261e;text-align:center}
-.crtab td.reste.pos{background:#fde7f0;font-weight:700}
-.crtab td.reste.zero{background:#e6f4ea;color:#16794c}
-.crtab tfoot td{font-weight:700;background:#dbe8f7}
+.crtab tbody tr:nth-child(even) td{background:#fafbfd}
+.crtab td.reste.pos{background:#fdf3e1!important;font-weight:700;color:#1c2430}
+.crtab td.reste.zero{color:#16794c;font-weight:600;text-align:center}
+.crtab tfoot td{font-weight:700;background:#e8eef8;border-top:2px solid #1f3a68}
 .crtab tbody tr.click{cursor:pointer}
-.crtab tbody tr.click:hover td{background:#eaf2fd}
+.crtab tbody tr.click:hover td{background:#eaf2fd!important}
+.fp-6{grid-template-columns:repeat(6,1fr)!important}
+.fp-cr{border-left-color:#1f3a68!important}
+.fp-note{font-size:10.5px;color:#6a7689;margin:8px 0 0}
+.fp-net.ok{background:#16794c;box-shadow:none}
+.fp-emp b.pos{color:#16794c}
+.fp-t.ech td{padding:6px 10px}
+.fp-t.ech tr.prevu td{color:#6a7689;font-style:italic}
+.fp-t.ech tr.saut td{color:#b3261e}
+.st{display:inline-block;font-size:11px;padding:1px 8px;border-radius:10px;font-style:normal}
+.st.ok{background:#e3f5ec;color:#16794c}
+.st.hist{background:#eef1f6;color:#5d6b7e}
+.st.saut{background:#fdecea;color:#b3261e}
+.st.prevu{background:#fdf3e1;color:#9a6b12}
+@media (max-width:900px){.cr-tiles{grid-template-columns:1fr 1fr}.fp-6{grid-template-columns:repeat(3,1fr)!important}}
 
 /* avancement salaire — fiche professionnelle */
 .avs-wrap{display:flex;flex-direction:column;gap:12px;align-items:stretch}
@@ -361,10 +381,15 @@ table.grid.mini tbody tr:nth-child(odd){background:#fafbfd}
   #print-root th,#print-root td{border:1px solid #000;padding:2.5px 4px;font-size:8.8pt}
   #print-root th{background:#e6e6e6!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   #print-root td.num{text-align:right;white-space:nowrap}
-  #print-root .crtab th.green{background:#18a058!important;color:#fff}
+  #print-root .crtab *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #print-root .crtab thead th{background:#1f3a68!important;color:#fff;border:1px solid #2c4f8a!important}
+  #print-root .crtab thead th.m{background:#2c4f8a!important}
+  #print-root .crtab th.band{background:#16305a!important;color:#f0cf8a}
   #print-root .crtab th.gold{background:#c8932e!important;color:#fff}
-  #print-root .crtab td.reste.pos,#print-root .crtab td.reste.zero,#print-root .crtab tfoot td{-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  #print-root .crtab td,#print-root .crtab th{font-size:8pt;padding:2px 3px}
+  #print-root .crtab td{border:1px solid #c9d1de!important}
+  #print-root .crtab td,#print-root .crtab th{font-size:7.8pt;padding:2px 3px}
+  #print-root .fp.fp-wide{max-width:277mm}
+  #print-root .fp-t.ech td{padding:4px 8px}
   #print-root tr.tot td{font-weight:700}
   #print-root tr.rep td{font-style:italic}
   #print-root .acc-title{font-weight:700;margin:10px 0 3px}
