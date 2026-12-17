@@ -18,7 +18,7 @@ salaires de base, jours travaillés, avances, absences, soldes.
 - **Grand livre** par employé, **Balance**, **Journal** : aperçu, impression PDF (logo, cachet à droite, pied de page), export Excel.
 - **Import Excel** : employés, écritures, balance d'ouverture (la balance exportée de Simple Compta convient). Modèles dans *Outils*.
 - **Espace employé** : chaque employé se connecte avec son identifiant (ex. `mci-11896`) et ne voit que son relevé.
-- **⚙️ Paramètres** (administrateur) : ajouter des utilisateurs et leur donner un rôle — Administrateur, Comptable, Agent de saisie (tableau de bord réduit à l'accès rapide ; saisie des absences, avances et ventes ; consultation du grand livre, des fiches employés, de l'avancement salaire et de la liste des crédits), Absences (saisie des absences + fiche des absences uniquement), Consultation (lecture seule) — pour une société ou toutes ; changer le rôle, désactiver, réinitialiser le mot de passe ; liste des accès employés.
+- **⚙️ Paramètres** (administrateur) : ajouter des utilisateurs et leur donner un rôle — Administrateur, Comptable, Agent de saisie (tableau de bord sans masse salariale ni net à payer ; saisie des absences, avances et ventes ; consultation du grand livre et des fiches employés, sans impression ; pas d'avancement salaire ni de liste des crédits), Absences (saisie des absences + fiche des absences uniquement), Consultation (lecture seule) — pour une société ou toutes ; changer le rôle, désactiver, réinitialiser le mot de passe ; liste des accès employés.
 
 ## Technique
 - Données : tables `rh_*` du projet Supabase partagé, protégées par des règles d'accès (RLS).

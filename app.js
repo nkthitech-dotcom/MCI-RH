@@ -38,7 +38,7 @@ const AGENT_JOURNAUX = ["ABS", "AV", "VTE"];
 const canEdit = () => isManager() || (isAbs() && (S.journal?.code || "").toUpperCase() === "ABS")
   || (isAgent() && AGENT_JOURNAUX.includes((S.journal?.code || "").toUpperCase()));
 const ABS_ACTIONS = ["v-abs", "modeles", "absence"];
-const AGENT_ACTIONS = ["dash", "v-abs", "absence", "v-gl", "employes", "v-avs", "v-credits", "modeles"];
+const AGENT_ACTIONS = ["dash", "v-abs", "absence", "v-gl", "employes", "modeles"];
 const empById = (id) => S.employes.find((e) => e.id === id);
 const jById = (id) => S.journaux.find((j) => j.id === id);
 
@@ -465,21 +465,20 @@ async function viewDashboard(per) {
       <span class="qa-l">Accès rapide</span>
       <button class="qa-b" data-q="gl">${ICO.book}Grand livre</button>
       <button class="qa-b" data-q="fabs">${ICO.cal}Fiche des absences</button>
-      <button class="qa-b" data-q="avs">${ICO.net}Avancement salaire</button>
-      <button class="qa-b" data-q="cred">${ICO.wallet}Liste des crédits</button>
+      ${isAgent() ? "" : `<button class="qa-b" data-q="avs">${ICO.net}Avancement salaire</button>
+      <button class="qa-b" data-q="cred">${ICO.wallet}Liste des crédits</button>`}
       <span class="grow"></span>
       <button class="qa-b add rw" data-q="+abs">+ Absence</button>
       <button class="qa-b add rw" data-q="+av">+ Avance</button>
       <button class="qa-b add rw" data-q="+vte">+ Vente</button>
     </div>
-    ${isAgent() ? "" : `<div id="dsh-body"><div class="empty">Calcul du tableau de bord…</div></div>`}</div>
+    <div id="dsh-body"><div class="empty">Calcul du tableau de bord…</div></div></div>
     <div id="dsh-tip" class="dsh-tip hidden"></div>`;
   $("#dsh-per").value = per === "all" ? "all" : String(mSel);
   $("#dsh-per").onchange = (e) => viewDashboard(e.target.value === "all" ? "all" : +e.target.value);
   $("#dsh-ref").onclick = () => viewDashboard(S.dashPer);
   $$(".qa-b").forEach((b) => b.onclick = () => ({ gl: () => viewGL(), fabs: viewAbsences, avs: () => viewAvancement(mSel || undefined), cred: viewCredits,
     "+abs": () => dlgAbsence(), "+av": () => dlgMouvement("avance"), "+vte": () => dlgMouvement("vente") })[b.dataset.q]());
-  if (isAgent()) return;   // rôle « Agent de saisie » : accès rapide uniquement
 
   let rows, bal;
   try {
@@ -510,13 +509,13 @@ async function viewDashboard(per) {
   const miniTable = (head, rowsHtml, empty) => rowsHtml ? `<table class="pt"><thead><tr>${head.map((h, i) => `<th class="${i > 1 ? "n" : ""}">${h}</th>`).join("")}</tr></thead><tbody>${rowsHtml}</tbody></table>` : `<div class="pn-empty">${empty}</div>`;
 
   $("#dsh-body").innerHTML = `
-    <div class="kts">
+    <div class="kts${isAgent() ? " kts4" : ""}">
       ${tile("employes", ICO.users, "c1", "Employés actifs", nfmt(actifs.length), `${S.employes.length - actifs.length} inactif(s) · ${S.employes.filter((e) => e.user_id).length} avec accès`)}
-      ${tile("employes", ICO.wallet, "c2", "Masse salariale mensuelle", `${nfmt(masse)} <small>${cur}</small>`, `Salaires de ${perLabel.toLowerCase()} : ${nfmt(tot.sal)}`)}
+      ${isAgent() ? "" : tile("employes", ICO.wallet, "c2", "Masse salariale mensuelle", `${nfmt(masse)} <small>${cur}</small>`, `Salaires de ${perLabel.toLowerCase()} : ${nfmt(tot.sal)}`)}
       ${tile("j-av", ICO.cash, "c3", `Avances — ${perLabel}`, `${nfmt(tot.av)} <small>${cur}</small>`, `${tot.nAv} opération(s)`)}
       ${tile("v-abs", ICO.cal, "c4", `Absences — ${perLabel}`, `${jtxt(tot.jAbs)} <small>jour(s)</small>`, `${tot.nAbs} absence(s) · ${nfmt(tot.abs)} ${cur} retenus`)}
       ${tile("j-vte", ICO.cart, "c5", `Ventes (Selya) — ${perLabel}`, `${nfmt(tot.vte)} <small>${cur}</small>`, `${tot.nVte} achat(s)`)}
-      ${tile("avs", ICO.net, "main", `Net à payer — ${perLabel}`, `${nfmt(tot.rest)} <small>${cur}</small>`, `Après avances, absences, ventes et crédits (${nfmt(tot.cre)})`)}
+      ${isAgent() ? "" : tile("avs", ICO.net, "main", `Net à payer — ${perLabel}`, `${nfmt(tot.rest)} <small>${cur}</small>`, `Après avances, absences, ventes et crédits (${nfmt(tot.cre)})`)}
     </div>
     <div class="pns">
       ${panel("p-abs", "Absences", `Jours d'absence par mois — ${y}`, "v-abs",
@@ -751,8 +750,8 @@ async function viewEmployes() {
   $("#main").innerHTML = `<div class="view-head"><h2>Fiches employés</h2><span class="sub" id="emp-count"></span><span class="grow"></span>
       <label class="inline"><input type="checkbox" id="emp-inact"> Afficher les inactifs</label>
       <input id="emp-q" placeholder="Rechercher…">
-      <button class="btn" id="emp-print">🖨 Imprimer</button>
-      <button class="btn" id="emp-xls">Exporter Excel</button>
+      <button class="btn no-agent" id="emp-print">🖨 Imprimer</button>
+      <button class="btn no-agent" id="emp-xls">Exporter Excel</button>
       <button class="btn rw no-agent" id="emp-imp">Importer Excel</button>
       ${isAdmin() ? '<button class="btn danger" id="emp-delall">🗑 Supprimer tous les employés</button>' : ""}
       <button class="btn rw" id="emp-abs">🗓 + Absence</button>
@@ -784,6 +783,7 @@ async function viewEmployes() {
   };
   $("#emp-q").oninput = render; $("#emp-inact").onchange = render;
   $("#emp-print").onclick = () => {
+    if (isAgent()) return;
     if (!affiches.length) return toast("Aucun employé à imprimer", "err");
     const filtre = $("#emp-q").value.trim();
     printDoc("", "", empListeFiche([...affiches].sort(cmpCompte), { filtre, inactifs: $("#emp-inact").checked }), { ...S.soc, cachet: null }, false, true);
@@ -1415,6 +1415,7 @@ function showCredit(c) {
       { label: "🖨 Imprimer la fiche", cls: "primary", onClick: () => { printCreditFiches([c]); return false; } }] });
 }
 async function viewCredits() {
+  if (isAgent()) return viewDashboard();   // pas accessible à l'agent de saisie
   setView("credits", viewCredits);
   const y = S.exercice, cur = esc(S.soc.devise || "MRU");
   $("#main").innerHTML = `<div class="view-head"><h2>💳 Liste des crédits</h2><span class="sub">Année ${y} · la retenue de chaque mois est inscrite automatiquement dans le compte de l'employé (journal « Crédits »)</span></div>
@@ -1662,6 +1663,7 @@ function avsFiche(v, { emp = null, y, m, effectif = 0, credReste = null, cachet 
   </div>`;
 }
 async function viewAvancement(m) {
+  if (isAgent()) return viewDashboard();   // pas accessible à l'agent de saisie
   if (isAbs()) return;
   setView("avs", () => viewAvancement(S.avsMois));
   const y = S.exercice, t = new Date();
@@ -1982,7 +1984,7 @@ const ROLES = {
   admin: { nom: "Administrateur", desc: "Tout : sociétés, paramètres, utilisateurs, saisie, éditions." },
   comptable: { nom: "Comptable", desc: "Saisie, fiches employés, salaires, import Excel, éditions, accès des employés — pour une société ou toutes." },
   lecture: { nom: "Consultation", desc: "Lecture seule : fiches, journal, grand livre, balance, absences. Aucune modification." },
-  agent: { nom: "Agent de saisie", desc: "Tableau de bord (accès rapide uniquement) ; saisie des absences, avances et ventes (Selya) ; consultation du grand livre, des fiches employés, de l'avancement salaire et de la liste des crédits. Pas de salaires, caisse, balance ni paramètres." },
+  agent: { nom: "Agent de saisie", desc: "Tableau de bord (sans masse salariale ni net à payer) ; saisie des absences, avances et ventes (Selya) ; consultation du grand livre et des fiches employés (sans impression). Pas de salaires, caisse, balance, avancement salaire, liste des crédits ni paramètres." },
   absences: { nom: "Absences", desc: "Uniquement la saisie des absences (journal Absences) et la Fiche des absences. Pas d'accès aux autres journaux (salaires, avances…), au grand livre, à la balance ni aux fiches employés." },
   employe: { nom: "Employé", desc: "Voit uniquement son propre relevé (accès créé depuis la fiche employé)." }
 };
