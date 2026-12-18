@@ -488,3 +488,11 @@ body.ro #e-grid tbody tr{cursor:default}
 .crtab td,.fp-t.ech td{color:#000}
 .crtab td.skip{color:#000}
 .fp-t.ech td.det{color:#000}
+
+/* Sélection multiple dans le journal */
+.selbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px;padding:8px 12px;border:1px solid #f5c2c0;background:#fff5f5;border-radius:8px;font-weight:600;font-size:14px}
+.selbar.hidden{display:none}
+#e-selmode.active{background:#1e3a5f;color:#fff;border-color:#1e3a5f}
+.grid th.ck,.grid td.ck{width:34px;text-align:center}
+.grid td.ck input,.grid th.ck input{width:16px;height:16px;cursor:pointer}
+.grid.selecting tbody tr.chk td{background:#fde8e7}

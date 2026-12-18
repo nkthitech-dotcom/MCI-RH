@@ -572,7 +572,7 @@ async function viewDashboard(per) {
 async function viewSaisie() {
   if (!S.journal) { $("#main").innerHTML = `<div class="empty">Aucun journal. Créez-en un dans Outils › Gérer les journaux.</div>`; return; }
   setView("saisie", viewSaisie);
-  S.edit = null;
+  S.edit = null; S.selMode = false; S.sel = new Set();
   const y = S.exercice;
   $("#main").innerHTML = `
     <div class="view-head"><h2>Journal : ${esc(S.journal.nom)}</h2><span class="tag">${esc(S.journal.code)}</span><span class="sub">${MOIS[S.mois - 1]} ${y}</span>
@@ -597,10 +597,14 @@ async function viewSaisie() {
         <span class="hint" id="e-hint"></span>
         <span class="grow"></span>
         <button class="btn danger hidden" id="e-del">Supprimer</button>
+        <button class="btn" id="e-selmode" title="Cocher plusieurs écritures pour les supprimer ensemble">☑ Sélectionner</button>
         <button class="btn" id="e-new">Effacer</button>
         <button class="btn primary" id="e-save">Enregistrer</button>
       </div>
     </div>
+    <div class="selbar hidden" id="e-selbar"><span id="e-selcount">0 écriture sélectionnée</span><span class="grow"></span>
+      <button class="btn sm" id="e-selall">Tout sélectionner</button><button class="btn sm" id="e-selnone">Tout désélectionner</button>
+      <button class="btn sm danger" id="e-seldel" disabled>🗑 Supprimer la sélection</button><button class="btn sm" id="e-selquit">Terminer</button></div>
     <div class="view-head" style="margin-top:12px"><input id="e-search" placeholder="Rechercher (nom, compte, libellé)…" style="flex:1;max-width:360px" value="${esc(S.search)}">
       <span class="grow"></span><button class="btn sm" id="e-xls">Exporter Excel</button></div>
     <div class="grid-wrap" id="e-grid"></div>`;
@@ -620,6 +624,11 @@ async function viewSaisie() {
   F("save").onclick = saveEntry;
   F("new").onclick = () => resetEntry();
   F("del").onclick = deleteEntry;
+  F("selmode").onclick = () => setSelMode(!S.selMode);
+  F("selquit").onclick = () => setSelMode(false);
+  F("selall").onclick = () => { filteredEntries().forEach((x) => S.sel.add(x.id)); renderEntries(); };
+  F("selnone").onclick = () => { S.sel.clear(); renderEntries(); };
+  F("seldel").onclick = deleteSelection;
   F("search").oninput = () => { S.search = F("search").value; renderEntries(); };
   F("xls").onclick = () => exportXlsx(`${S.soc.code}_${S.journal.code}_${S.exercice}-${pad(S.mois)}.xlsx`, "Journal",
     [["Jour", "Compte", "Intitulé", "Pièce", "Libellé", "Jours", "Débit", "Crédit"],
@@ -675,13 +684,44 @@ function renderEntries() {
   let td = 0, tc = 0;
   const rows = list.map((x) => {
     const e = empById(x.employe_id); td += +x.debit; tc += +x.credit;
-    return `<tr class="click ${S.edit?.id === x.id ? "sel" : ""}" data-id="${x.id}"><td>${+x.date.slice(8)}</td><td>${esc(e?.compte)}</td><td>${esc(e?.nom)}</td>
+    const ck = S.selMode ? `<td class="ck"><input type="checkbox" aria-label="Sélectionner" ${S.sel.has(x.id) ? "checked" : ""}></td>` : "";
+    return `<tr class="click ${S.selMode ? (S.sel.has(x.id) ? "chk" : "") : (S.edit?.id === x.id ? "sel" : "")}" data-id="${x.id}">${ck}<td>${+x.date.slice(8)}</td><td>${esc(e?.compte)}</td><td>${esc(e?.nom)}</td>
       <td>${esc(x.piece)}${x.auto ? ' <span class="tag ok" title="Créé automatiquement depuis la fiche employé">auto</span>' : ""}</td><td>${esc(x.libelle)}</td><td class="num">${x.jours ?? ""}</td><td class="num">${fmt(+x.debit)}</td><td class="num">${fmt(+x.credit)}</td></tr>`;
   }).join("");
-  $("#e-grid").innerHTML = list.length ? `<table class="grid"><thead><tr><th>Jour</th><th>Compte</th><th>Intitulé du compte</th><th>Pièce N°</th><th>Libellé</th><th class="num">Jours</th><th class="num">Débit</th><th class="num">Crédit</th></tr></thead>
-    <tbody>${rows}</tbody><tfoot><tr><td colspan="6">${list.length} écriture(s) — Solde ${td >= tc ? "débiteur" : "créditeur"} : ${fmt0(Math.abs(td - tc))}</td><td class="num">${fmt0(td)}</td><td class="num">${fmt0(tc)}</td></tr></tfoot></table>`
+  const tous = list.length && list.every((x) => S.sel.has(x.id));
+  $("#e-grid").innerHTML = list.length ? `<table class="grid${S.selMode ? " selecting" : ""}"><thead><tr>${S.selMode ? `<th class="ck"><input type="checkbox" id="e-ckall" aria-label="Tout sélectionner" ${tous ? "checked" : ""}></th>` : ""}<th>Jour</th><th>Compte</th><th>Intitulé du compte</th><th>Pièce N°</th><th>Libellé</th><th class="num">Jours</th><th class="num">Débit</th><th class="num">Crédit</th></tr></thead>
+    <tbody>${rows}</tbody><tfoot><tr><td colspan="${S.selMode ? 7 : 6}">${list.length} écriture(s) — Solde ${td >= tc ? "débiteur" : "créditeur"} : ${fmt0(Math.abs(td - tc))}</td><td class="num">${fmt0(td)}</td><td class="num">${fmt0(tc)}</td></tr></tfoot></table>`
     : `<div class="empty">Aucune écriture dans ce journal pour ${MOIS[S.mois - 1]} ${S.exercice}.</div>`;
-  $$("#e-grid tbody tr").forEach((tr) => tr.onclick = () => editEntry(tr.dataset.id));
+  $$("#e-grid tbody tr").forEach((tr) => tr.onclick = () => S.selMode ? toggleSel(tr.dataset.id) : editEntry(tr.dataset.id));
+  if ($("#e-ckall")) $("#e-ckall").onclick = (ev) => { ev.stopPropagation(); if (ev.target.checked) list.forEach((x) => S.sel.add(x.id)); else list.forEach((x) => S.sel.delete(x.id)); renderEntries(); };
+  updateSelBar();
+}
+function setSelMode(on) {
+  if (on && !canEdit()) return;
+  S.selMode = on; S.sel = new Set();
+  if (on) resetEntry(true);
+  $("#e-selbar").classList.toggle("hidden", !on);
+  $("#e-selmode").classList.toggle("active", on);
+  renderEntries();
+}
+function toggleSel(id) { S.sel.has(id) ? S.sel.delete(id) : S.sel.add(id); renderEntries(); }
+function updateSelBar() {
+  if (!$("#e-selbar")) return;
+  const ids = new Set(S.ecritures.map((x) => x.id)); [...S.sel].forEach((id) => { if (!ids.has(id)) S.sel.delete(id); });
+  const n = S.sel.size, tot = S.ecritures.filter((x) => S.sel.has(x.id)).reduce((t, x) => t + (+x.debit || 0) + (+x.credit || 0), 0);
+  $("#e-selcount").textContent = n ? `${n} écriture${n > 1 ? "s" : ""} sélectionnée${n > 1 ? "s" : ""} — ${fmt0(tot)}` : "Cochez les écritures à supprimer";
+  $("#e-seldel").disabled = !n;
+}
+async function deleteSelection() {
+  if (!canEdit() || !S.sel.size) return;
+  const ids = [...S.sel], n = ids.length;
+  if (!(await confirmBox(`Supprimer ${n} écriture${n > 1 ? "s" : ""} de ${MOIS[S.mois - 1]} ${S.exercice} ? Cette action est définitive.`, "Supprimer"))) return;
+  for (let i = 0; i < ids.length; i += 100) {
+    const { error } = await sb.from("rh_ecritures").delete().in("id", ids.slice(i, i + 100));
+    if (error) { await loadEntries(); return fail(error); }
+  }
+  toast(`${n} écriture${n > 1 ? "s" : ""} supprimée${n > 1 ? "s" : ""}`, "ok");
+  S.sel.clear(); await loadEntries();
 }
 function editEntry(id) {
   if (!canEdit()) return;
