@@ -480,16 +480,17 @@ async function viewDashboard(per) {
   $$(".qa-b").forEach((b) => b.onclick = () => ({ gl: () => viewGL(), fabs: viewAbsences, avs: () => viewAvancement(mSel || undefined), cred: viewCredits,
     "+abs": () => dlgAbsence(), "+av": () => dlgMouvement("avance"), "+vte": () => dlgMouvement("vente") })[b.dataset.q]());
 
-  let rows, bal;
+  let rows, bal, avant;
   try {
-    [rows, bal] = await Promise.all([
+    [rows, bal, avant] = await Promise.all([
       fetchAll(() => sb.from("rh_ecritures").select("id,journal_id,employe_id,date,piece,libelle,jours,debit,credit").eq("societe_id", S.soc.id).gte("date", iso(y, 1, 1)).lte("date", iso(y, 12, 31)).order("date")),
-      sb.rpc("rh_balance", { soc: S.soc.id, d1: iso(y, 1, 1), d2, journaux: null }).then((r) => { if (r.error) throw r.error; return r.data; })
+      sb.rpc("rh_balance", { soc: S.soc.id, d1: iso(y, 1, 1), d2, journaux: null }).then((r) => { if (r.error) throw r.error; return r.data; }),
+      fetchAll(() => sb.from("rh_ecritures").select("employe_id,journal_id,date,piece,jours,debit,credit").eq("societe_id", S.soc.id).lt("date", d1).order("date"))
     ]);
   } catch (e) { $("#dsh-body").innerHTML = `<div class="empty">Impossible de charger les données.</div>`; return fail(e); }
 
   const inPer = rows.filter((r) => r.date >= d1 && r.date <= d2);
-  const { tot, by } = avsCalc(inPer);
+  const { tot, by } = avsCalc(inPer, avsReports(avant, d1.slice(0, 7)));
   const actifs = S.employes.filter((e) => e.actif), masse = actifs.reduce((s, e) => s + +e.salaire_base, 0);
   // par mois (exercice) : absences, avances, ventes
   const months = MOIS.map(() => ({ abs: 0, jours: 0, nAbs: 0, av: 0, nAv: 0, vte: 0, nVte: 0 }));
@@ -515,7 +516,7 @@ async function viewDashboard(per) {
       ${tile("j-av", ICO.cash, "c3", `Avances — ${perLabel}`, `${nfmt(tot.av)} <small>${cur}</small>`, `${tot.nAv} opération(s)`)}
       ${tile("v-abs", ICO.cal, "c4", `Absences — ${perLabel}`, `${jtxt(tot.jAbs)} <small>jour(s)</small>`, `${tot.nAbs} absence(s) · ${nfmt(tot.abs)} ${cur} retenus`)}
       ${tile("j-vte", ICO.cart, "c5", `Ventes (Selya) — ${perLabel}`, `${nfmt(tot.vte)} <small>${cur}</small>`, `${tot.nVte} achat(s)`)}
-      ${isAgent() ? "" : tile("avs", ICO.net, "main", `Net à payer — ${perLabel}`, `${nfmt(tot.rest)} <small>${cur}</small>`, `Après avances, absences, ventes et crédits (${nfmt(tot.cre)})`)}
+      ${isAgent() ? "" : tile("avs", ICO.net, "main", `Net à payer — ${perLabel}`, `${nfmt(tot.rest)} <small>${cur}</small>`, `Après avances, absences, ventes et crédits (${nfmt(tot.cre)})${tot.rep ? ` · report ${nfmt(tot.rep)}` : ""}`)}
     </div>
     <div class="pns">
       ${panel("p-abs", "Absences", `Jours d'absence par mois — ${y}`, "v-abs",
@@ -1606,7 +1607,8 @@ const AVS_LIGNES = [
   { k: "av", l: "Avance sur salaire" },
   { k: "abs", l: "Montant absences" },
   { k: "vte", l: "Ventes (Selya)" },
-  { k: "cre", l: "Remboursement crédits" }
+  { k: "cre", l: "Remboursement crédits" },
+  { k: "rep", l: "Solde négatif reporté (mois précédent)" }
 ];
 function avsCat(r) {
   const code = (jById(r.journal_id)?.code || "").toUpperCase(), p = (r.piece || "").toUpperCase();
@@ -1622,8 +1624,8 @@ function avsCat(r) {
   if (p.startsWith("SALAIRE")) return "sal";
   return null;   // caisse, banque, reports… : hors fiche
 }
-function avsCalc(rows) {
-  const z = () => ({ sal: 0, av: 0, abs: 0, vte: 0, cre: 0, nAv: 0, nAbs: 0, nVte: 0, nCre: 0, jAbs: 0, n: 0 });
+function avsCalc(rows, reports = null) {
+  const z = () => ({ sal: 0, av: 0, abs: 0, vte: 0, cre: 0, rep: 0, nAv: 0, nAbs: 0, nVte: 0, nCre: 0, nRep: 0, jAbs: 0, n: 0 });
   const tot = z(), by = {};
   rows.forEach((r) => {
     const k = avsCat(r); if (!k) return;
@@ -1635,9 +1637,29 @@ function avsCalc(rows) {
       if (k === "abs") { t.nAbs++; t.jAbs += r.jours != null ? +r.jours : 0; }
     });
   });
-  const fin = (o) => { o.ret = r2(o.av + o.abs + o.vte + o.cre); o.rest = r2(o.sal - o.ret); };
+  if (reports) Object.entries(reports).forEach(([id, v]) => {
+    if (!(v > 0)) return; const o = (by[id] ||= z());
+    o.rep = r2(o.rep + v); o.nRep++; tot.rep = r2(tot.rep + v); tot.nRep++;
+  });
+  const fin = (o) => { o.ret = r2(o.av + o.abs + o.vte + o.cre + o.rep); o.rest = r2(o.sal - o.ret); };
   fin(tot); Object.values(by).forEach(fin);
   return { tot, by };
+}
+/* Report automatique du solde négatif : si, à la fin d'un mois, un employé doit encore de l'argent
+   (avances + retenues > salaire), ce montant est retenu le mois suivant, et ainsi de suite tant qu'il reste dû.
+   Un reste positif est considéré comme payé. Seuls comptent les mois où des salaires ont été inscrits
+   (les mois d'avant l'application, sans salaires, ne créent pas de dette). */
+function avsReports(prev, ym) {
+  const byM = {};
+  prev.forEach((r) => { const k = String(r.date).slice(0, 7); if (k < ym) (byM[k] ||= []).push(r); });
+  let dette = {};
+  for (const k of Object.keys(byM).sort()) {
+    if (!byM[k].some((r) => avsCat(r) === "sal")) continue;
+    const { by } = avsCalc(byM[k], dette);
+    dette = {};
+    Object.entries(by).forEach(([id, o]) => { if (o.rest < 0) dette[id] = r2(-o.rest); });
+  }
+  return dette;
 }
 /* montant en lettres (français) */
 function enLettres(n) {
@@ -1706,6 +1728,7 @@ function avsFiche(v, { emp = null, y, m, effectif = 0, credReste = null, cachet 
         ${ligne("abs", "Absences", v.jAbs ? jTxt(v.jAbs) : nb(v.nAbs, "absence"), 0, v.abs)}
         ${ligne("vte", "Ventes (Selya)", nb(v.nVte, "achat"), 0, v.vte)}
         ${ligne("", "Remboursement de crédit", emp && credReste != null ? `Reste dû après cette retenue : ${fmt0(credReste)}` : nb(v.nCre, "retenue"), 0, v.cre)}
+        ${v.rep ? ligne("rep", "Solde négatif du mois précédent", emp ? "Reporté automatiquement" : nb(v.nRep, "employé"), 0, v.rep) : ""}
       </tbody>
       <tfoot><tr><td colspan="2">Totaux</td><td class="n">${fmt0(v.sal)}</td><td class="n">${fmt0(v.ret)}</td></tr></tfoot></table>
     <div class="fp-net ${neg ? "neg" : ""}"><span>${neg ? "SOLDE NÉGATIF — RETENUES SUPÉRIEURES AU SALAIRE" : "NET À PAYER — RESTANT SALAIRE"}</span><b>${fmt0(v.rest)} ${cur}</b></div>
@@ -1726,7 +1749,7 @@ async function viewAvancement(m) {
   m = m || S.avsMois || (t.getFullYear() === y ? t.getMonth() + 1 : 12);
   S.avsMois = m;
   const d1 = iso(y, m, 1), d2 = iso(y, m, lastDay(y, m)), moisTxt = `${MOIS[m - 1]} ${y}`;
-  $("#main").innerHTML = `<div class="view-head"><h2>🧾 Avancement salaire</h2><span class="sub">Calculé automatiquement chaque mois : salaires − avances − absences − ventes (Selya) − retenues de crédits</span></div>
+  $("#main").innerHTML = `<div class="view-head"><h2>🧾 Avancement salaire</h2><span class="sub">Calculé automatiquement chaque mois : salaires − avances − absences − ventes (Selya) − retenues de crédits − solde négatif du mois précédent</span></div>
     <div class="view-head">
       <label class="inline">Mois <select id="avs-m">${MOIS.map((x, i) => `<option value="${i + 1}" ${i + 1 === m ? "selected" : ""}>${x} ${y}</option>`).join("")}</select></label>
       <button class="btn rw" id="avs-av">+ Avance</button><button class="btn rw" id="avs-vte">+ Vente (Selya)</button>
@@ -1743,11 +1766,12 @@ async function viewAvancement(m) {
   let rows, credits = [];
   try {
     [rows, credits] = await Promise.all([
-      fetchAll(() => sb.from("rh_ecritures").select("employe_id,journal_id,piece,jours,debit,credit").eq("societe_id", S.soc.id).gte("date", d1).lte("date", d2)),
+      fetchAll(() => sb.from("rh_ecritures").select("employe_id,journal_id,date,piece,jours,debit,credit").eq("societe_id", S.soc.id).lte("date", d2).order("date")),
       loadCredits().catch(() => [])
     ]);
   } catch (e) { $("#avs-body").innerHTML = `<div class="empty">Impossible de charger les données.</div>`; return fail(e); }
-  const { tot, by } = avsCalc(rows);
+  const reports = avsReports(rows.filter((r) => r.date < d1), `${y}-${pad(m)}`);
+  const { tot, by } = avsCalc(rows.filter((r) => r.date >= d1), reports);
   // reste dû sur les crédits de chaque employé à la fin du mois
   const credReste = {};
   credits.forEach((c) => { const r = +c.montant - +c.deja_rembourse - c.ech.filter((x) => x.mois <= d2).reduce((s, x) => s + +x.montant, 0);
@@ -1755,15 +1779,15 @@ async function viewAvancement(m) {
   const list = Object.entries(by).map(([id, v]) => ({ e: empById(id), ...v })).filter((x) => x.e).sort((a, b) => cmpCompte(a.e, b.e));
   const fiche = (x) => avsFiche(x, { emp: x.e, y, m, credReste: credReste[x.e.id] ?? null });
   const recap = () => avsFiche(tot, { y, m, effectif: list.length });
-  const detail = (l) => `<table class="grid avs-d"><thead><tr><th>Compte</th><th>Nom / Prénoms</th><th class="num">Salaire</th><th class="num">Avance</th><th class="num">Absence</th><th class="num">Vente (Selya)</th><th class="num">Crédit</th><th class="num">Net à payer</th></tr></thead>
-    <tbody>${l.map((x) => `<tr class="click" data-id="${x.e.id}"><td>${esc(x.e.compte)}</td><td>${esc(x.e.nom)}</td><td class="num">${fmt(x.sal)}</td><td class="num">${fmt(x.av)}</td><td class="num">${fmt(x.abs)}</td><td class="num">${fmt(x.vte)}</td><td class="num">${fmt(x.cre)}</td><td class="num ${x.rest < 0 ? "neg" : ""}"><b>${fmt0(x.rest)}</b></td></tr>`).join("") || `<tr><td colspan="8" class="empty">Aucun mouvement en ${moisTxt}</td></tr>`}</tbody>
-    <tfoot><tr><td></td><td>TOTAL (${l.length})</td><td class="num">${fmt0(l.reduce((s, x) => s + x.sal, 0))}</td><td class="num">${fmt0(l.reduce((s, x) => s + x.av, 0))}</td><td class="num">${fmt0(l.reduce((s, x) => s + x.abs, 0))}</td><td class="num">${fmt0(l.reduce((s, x) => s + x.vte, 0))}</td><td class="num">${fmt0(l.reduce((s, x) => s + x.cre, 0))}</td><td class="num">${fmt0(l.reduce((s, x) => s + x.rest, 0))}</td></tr></tfoot></table>`;
+  const detail = (l) => `<table class="grid avs-d"><thead><tr><th>Compte</th><th>Nom / Prénoms</th><th class="num">Salaire</th><th class="num">Avance</th><th class="num">Absence</th><th class="num">Vente (Selya)</th><th class="num">Crédit</th><th class="num" title="Solde négatif du mois précédent, retenu automatiquement">Report</th><th class="num">Net à payer</th></tr></thead>
+    <tbody>${l.map((x) => `<tr class="click" data-id="${x.e.id}"><td>${esc(x.e.compte)}</td><td>${esc(x.e.nom)}</td><td class="num">${fmt(x.sal)}</td><td class="num">${fmt(x.av)}</td><td class="num">${fmt(x.abs)}</td><td class="num">${fmt(x.vte)}</td><td class="num">${fmt(x.cre)}</td><td class="num">${fmt(x.rep)}</td><td class="num ${x.rest < 0 ? "neg" : ""}"><b>${fmt0(x.rest)}</b></td></tr>`).join("") || `<tr><td colspan="9" class="empty">Aucun mouvement en ${moisTxt}</td></tr>`}</tbody>
+    <tfoot><tr><td></td><td>TOTAL (${l.length})</td><td class="num">${fmt0(l.reduce((s, x) => s + x.sal, 0))}</td><td class="num">${fmt0(l.reduce((s, x) => s + x.av, 0))}</td><td class="num">${fmt0(l.reduce((s, x) => s + x.abs, 0))}</td><td class="num">${fmt0(l.reduce((s, x) => s + x.vte, 0))}</td><td class="num">${fmt0(l.reduce((s, x) => s + x.cre, 0))}</td><td class="num">${fmt0(l.reduce((s, x) => s + x.rep, 0))}</td><td class="num">${fmt0(l.reduce((s, x) => s + x.rest, 0))}</td></tr></tfoot></table>`;
   const neg = list.filter((x) => x.rest < 0);
   $("#avs-body").innerHTML = `<div class="avs-wrap">
       <div class="avs-card">${recap()}</div>
       <div class="dcard" style="min-width:0">
         <div class="dc-h"><h3>Détail par employé — ${moisTxt}</h3><span class="grow"></span><input id="avs-q" placeholder="N° de compte ou nom…" style="width:200px"></div>
-        ${neg.length ? `<p class="hint" style="margin:0 0 8px;color:var(--bad)">⚠ ${neg.length} employé(s) avec un solde négatif (retenues supérieures au salaire du mois).</p>` : ""}
+        ${neg.length ? `<p class="hint" style="margin:0 0 8px;color:var(--bad)">⚠ ${neg.length} employé(s) avec un solde négatif (retenues supérieures au salaire du mois) : il sera retenu automatiquement le mois suivant.</p>` : ""}
         <div class="grid-wrap" id="avs-det">${detail(list)}</div>
         <p class="hint" style="margin:8px 0 0">Salaires : journal Salaires. Avances : journal Avances. Absences : journal Absences. Ventes : journal « ${esc(S.journaux.find((j) => (j.code || "").toUpperCase() === "VTE")?.nom || "Ventes (Selya)")} ». Crédits : retenues automatiques. Cliquez sur une ligne pour la fiche individuelle.</p>
       </div></div>`;
@@ -1783,8 +1807,8 @@ async function viewAvancement(m) {
   $("#avs-xls").onclick = () => exportXlsx(`${S.soc.code}_avancement_salaire_${y}-${pad(m)}.xlsx`, `Avancement ${pad(m)}-${y}`, [
     ["AVANCEMENT SALAIRE — " + moisTxt], [],
     ...AVS_LIGNES.map((x) => [x.l, r2(tot[x.k])]), ["Net à payer (restant salaire)", tot.rest], [],
-    ["Compte", "Nom / Prénoms", "Salaire", "Avance", "Absence", "Jours d'absence", "Vente (Selya)", "Crédit", "Reste dû crédit", "Net à payer"],
-    ...list.map((x) => [x.e.compte, x.e.nom, r2(x.sal), r2(x.av), r2(x.abs), r2(x.jAbs), r2(x.vte), r2(x.cre), credReste[x.e.id] ?? null, x.rest])]);
+    ["Compte", "Nom / Prénoms", "Salaire", "Avance", "Absence", "Jours d'absence", "Vente (Selya)", "Crédit", "Reste dû crédit", "Report mois précédent", "Net à payer"],
+    ...list.map((x) => [x.e.compte, x.e.nom, r2(x.sal), r2(x.av), r2(x.abs), r2(x.jAbs), r2(x.vte), r2(x.cre), credReste[x.e.id] ?? null, r2(x.rep) || null, x.rest])]);
 }
 /* saisie rapide : avance ou vente (Selya) */
 function dlgMouvement(kind, pre) {
