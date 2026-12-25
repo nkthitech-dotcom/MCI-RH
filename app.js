@@ -1349,8 +1349,9 @@ function fpSign(left, leftSub = "") {
 }
 const dateJour = () => new Date().toLocaleDateString("fr-FR");
 
-function creditTable(list, y, { clickable = false } = {}) {
+function creditTable(list, y, { clickable = false, actions = false } = {}) {
   const T = { m: 0, mois: Array(12).fill(0), p: 0, r: 0 };
+  const act = actions && isManager();
   const rows = list.map((c) => {
     T.m += +c.montant; T.p += c.paye; T.r += c.reste;
     const cells = MOIS.map((_, i) => {
@@ -1363,13 +1364,13 @@ function creditTable(list, y, { clickable = false } = {}) {
     const etat = c.reste <= 0 ? "" : c.suspendu ? ' <span class="tag off">suspendu</span>' : "";
     return `<tr class="${clickable ? "click" : ""}" data-id="${c.id}"><td class="cpt">${esc(c.emp.compte)}</td><td${c.motif ? ` title="${esc(c.motif)}"` : ""}>${esc(c.emp.nom)}${etat}</td>
       <td class="num strong">${nfmt(+c.montant)}</td>${cells}<td class="num">${nfmt(c.paye)}</td>
-      <td class="num reste ${c.reste > 0 ? "pos" : "zero"}">${c.reste > 0 ? nfmt(c.reste) : "Soldé"}</td></tr>`;
+      <td class="num reste ${c.reste > 0 ? "pos" : "zero"}">${c.reste > 0 ? nfmt(c.reste) : "Soldé"}</td>${act ? `<td class="act"><button class="btn sm" data-cr-edit="${c.id}" title="Modifier ce crédit">✎ Modifier</button><button class="btn sm danger" data-cr-del="${c.id}" title="Supprimer ce crédit">🗑 Supprimer</button></td>` : ""}</tr>`;
   }).join("");
   return `<table class="crtab"><thead>
-      <tr><th rowspan="2">Compte</th><th rowspan="2">Nom et prénoms</th><th rowspan="2" class="gold">Crédit</th><th colspan="12" class="band">ANNÉE ${y} — RETENUES MENSUELLES</th><th rowspan="2" class="gold">Remboursé</th><th rowspan="2" class="gold">Reste dû</th></tr>
+      <tr><th rowspan="2">Compte</th><th rowspan="2">Nom et prénoms</th><th rowspan="2" class="gold">Crédit</th><th colspan="12" class="band">ANNÉE ${y} — RETENUES MENSUELLES</th><th rowspan="2" class="gold">Remboursé</th><th rowspan="2" class="gold">Reste dû</th>${act ? '<th rowspan="2" class="act">Actions</th>' : ""}</tr>
       <tr>${MOIS_C.map((m) => `<th class="m">${m}</th>`).join("")}</tr></thead>
-    <tbody>${rows || `<tr><td colspan="17" class="empty">Aucun crédit</td></tr>`}</tbody>
-    <tfoot><tr><td></td><td>TOTAL — ${list.length} crédit${list.length > 1 ? "s" : ""}</td><td class="num">${nfmt(T.m)}</td>${T.mois.map((v) => `<td class="num">${v ? nfmt(v) : ""}</td>`).join("")}<td class="num">${nfmt(T.p)}</td><td class="num">${nfmt(T.r)}</td></tr></tfoot></table>`;
+    <tbody>${rows || `<tr><td colspan="${act ? 18 : 17}" class="empty">Aucun crédit</td></tr>`}</tbody>
+    <tfoot><tr><td></td><td>TOTAL — ${list.length} crédit${list.length > 1 ? "s" : ""}</td><td class="num">${nfmt(T.m)}</td>${T.mois.map((v) => `<td class="num">${v ? nfmt(v) : ""}</td>`).join("")}<td class="num">${nfmt(T.p)}</td><td class="num">${nfmt(T.r)}</td>${act ? "<td></td>" : ""}</tr></tfoot></table>`;
 }
 function creditStats(list) {
   const s = { n: list.length, cours: 0, solde: 0, susp: 0, acc: 0, paye: 0, reste: 0, mens: 0 };
@@ -1489,8 +1490,14 @@ async function viewCredits() {
     <div class="tile main"><span class="t-l">Reste dû par le personnel</span><span class="t-v">${nfmt(s.reste)} <small>${cur}</small></span><span class="t-s">Retenues du mois prochain : ${nfmt(s.mens)} ${cur}</span></div>
   </div>`;
   const render = () => {
-    $("#cr-out").innerHTML = creditTable(filtered(), y, { clickable: true });
+    $("#cr-out").innerHTML = creditTable(filtered(), y, { clickable: true, actions: true });
     $$("#cr-out tbody tr[data-id]").forEach((tr) => tr.onclick = () => showCredit(all.find((c) => c.id === tr.dataset.id)));
+    $$("#cr-out [data-cr-edit]").forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); dlgCredit(all.find((c) => c.id === b.dataset.crEdit)); });
+    $$("#cr-out [data-cr-del]").forEach((b) => b.onclick = async (ev) => {
+      ev.stopPropagation(); b.disabled = true;
+      try { if (await supprimerCredit(all.find((c) => c.id === b.dataset.crDel))) viewCredits(); }
+      catch (e) { fail(e); } finally { b.disabled = false; }
+    });
   };
   ["cr-q", "cr-solde", "cr-annee"].forEach((id) => $("#" + id).addEventListener("input", render));
   $("#cr-annee").onchange = render; $("#cr-solde").onchange = render;
@@ -1506,6 +1513,21 @@ async function viewCredits() {
         r2(l.reduce((s, c) => s + c.paye, 0)), r2(l.reduce((s, c) => s + c.reste, 0))]]);
   };
   render();
+}
+/* supprimer un crédit (et, au choix, les retenues déjà inscrites dans le compte de l'employé) */
+async function supprimerCredit(c) {
+  if (!isManager()) return false;
+  const posted = c.ech.filter((x) => x.ecriture_id).length;
+  const ok = await new Promise((res) => modal({ title: "Supprimer le crédit",
+    body: `<p style="margin:0">Supprimer le crédit de <b>${esc(c.emp.compte)} ${esc(c.emp.nom)}</b> (${fmt0(+c.montant)} ${esc(S.soc.devise || "MRU")}) ?</p>
+      ${posted ? `<label class="inline"><input type="checkbox" id="del-ecr" checked> Supprimer aussi les ${posted} retenue(s) déjà inscrite(s) dans son compte</label>` : ""}
+      <p class="hint" style="margin:8px 0 0">L'employé et ses autres écritures ne sont pas touchés.</p>`,
+    buttons: [{ label: "Annuler", onClick: () => res(false) }, { label: "Supprimer", cls: "danger", onClick: (bg2) => res({ ecr: posted ? $("#del-ecr", bg2).checked : false }) }] }));
+  if (!ok) return false;
+  if (ok.ecr) { const ids = c.ech.filter((x) => x.ecriture_id).map((x) => x.ecriture_id); const { error } = await sb.from("rh_ecritures").delete().in("id", ids); if (error) throw error; }
+  const { error } = await sb.from("rh_credits").delete().eq("id", c.id); if (error) throw error;
+  toast("Crédit supprimé", "ok");
+  return true;
 }
 function addMonths(ym, k) { const [a, b] = ym.split("-").map(Number); const d = new Date(a, b - 1 + k, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; }
 function moisLong(ym) { const [a, b] = ym.split("-").map(Number); return `${MOIS[b - 1].toLowerCase()} ${a}`; }
@@ -1549,14 +1571,8 @@ function dlgCredit(c) {
     },
     buttons: [
       ...(c ? [{ label: "🗑 Supprimer", cls: "sc-btn left", onClick: async () => {
-        const ok = await new Promise((res) => modal({ title: "Supprimer le crédit",
-          body: `<p style="margin:0">Supprimer le crédit de <b>${esc(e0.nom)}</b> (${fmt0(+c.montant)}) ?</p>
-            ${posted ? `<label class="inline"><input type="checkbox" id="del-ecr" checked> Supprimer aussi les ${posted} retenue(s) déjà inscrite(s) dans son compte</label>` : ""}`,
-          buttons: [{ label: "Annuler", onClick: () => res(false) }, { label: "Supprimer", cls: "danger", onClick: (bg2) => res({ ecr: posted ? $("#del-ecr", bg2).checked : false }) }] }));
-        if (!ok) return false;
-        if (ok.ecr) { const ids = c.ech.filter((x) => x.ecriture_id).map((x) => x.ecriture_id); const { error } = await sb.from("rh_ecritures").delete().in("id", ids); if (error) throw error; }
-        const { error } = await sb.from("rh_credits").delete().eq("id", c.id); if (error) throw error;
-        toast("Crédit supprimé", "ok"); viewCredits();
+        if (!(await supprimerCredit(c))) return false;
+        viewCredits();
       } }] : [{ label: "✖ Fermer", cls: "sc-btn left" }]),
       ...(c ? [{ label: "🖨 Fiche", cls: "sc-btn", onClick: async () => { printCreditFiches([c]); return false; } }, { label: "✖ Fermer", cls: "sc-btn" }] : []),
       { label: "✔ Enregistrer", cls: "sc-btn sc-go", onClick: async (bg) => {
